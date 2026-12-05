@@ -1,0 +1,44 @@
+import { Pool } from "pg";
+import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
+import * as schema from "./schema.js";
+
+let pool: Pool | null = null;
+let db: NodePgDatabase<typeof schema> | null = null;
+
+export function createPool(databaseUrl: string): Pool {
+  pool = new Pool({ connectionString: databaseUrl, max: 10 });
+  pool.on("error", (error: Error) => {
+    console.error("postgres pool error", error);
+  });
+  return pool;
+}
+
+export function getPool(): Pool {
+  if (!pool) {
+    throw new Error("Pool not initialized. Call createPool() first.");
+  }
+  return pool;
+}
+
+export function createDb(databaseUrl: string): NodePgDatabase<typeof schema> {
+  const pgPool = createPool(databaseUrl);
+  db = drizzle(pgPool, { schema });
+  return db;
+}
+
+export function getDb(): NodePgDatabase<typeof schema> {
+  if (!db) {
+    throw new Error("Database not initialized. Call createDb() first.");
+  }
+  return db;
+}
+
+export async function closePool(): Promise<void> {
+  if (pool) {
+    await pool.end();
+    pool = null;
+    db = null;
+  }
+}
+
+export { schema };
