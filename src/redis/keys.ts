@@ -1,0 +1,52 @@
+/**
+ * Centralized Redis key builders.
+ * All keys follow the pattern defined in ARCH.md.
+ */
+
+export const RedisKeys = {
+  /** game:state:{gameId} - Hot snapshot of Game + Clock (String JSON, TTL) */
+  gameState: (gameId: string) => `game:state:${gameId}`,
+
+  /** game:owner:{gameId} - Instance ownership lock (String, TTL) */
+  gameOwner: (gameId: string) => `game:owner:${gameId}`,
+
+  /** game:cmd:{gameId} - Pub/Sub channel for forwarding commands to owner instance */
+  gameCmd: (gameId: string) => `game:cmd:${gameId}`,
+
+  /** game:events:{gameId} - Pub/Sub channel for broadcasting game events to all instances */
+  gameEvents: (gameId: string) => `game:events:${gameId}`,
+
+  /** timeouts - Sorted set: member = gameId, score = flagDeadlineMs */
+  timeouts: () => "timeouts",
+
+  /** queue:{timeControl} - Sorted set for matchmaking: member = userId, score = rating */
+  queue: (timeControl: string) => `queue:${timeControl}`,
+
+  /** refresh:{tokenHash} - Hashed refresh token for rotation/revocation (String, TTL) */
+  refreshToken: (tokenHash: string) => `refresh:${tokenHash}`,
+
+  /** user:refresh:{userId} - Set of refresh token keys for a user (for bulk revocation) */
+  userRefreshTokens: (userId: string) => `user:refresh:${userId}`,
+
+  /** ratelimit:{key} - Token bucket counters for HTTP & login brute-force */
+  rateLimit: (key: string) => `ratelimit:${key}`,
+
+  /** presence:{userId}:{gameId} - Track connection status for disconnect grace period */
+  presence: (userId: string, gameId: string) => `presence:${userId}:${gameId}`,
+
+  /** game:players:{gameId} - Set of userIds in a game (for broadcast routing) */
+  gamePlayers: (gameId: string) => `game:players:${gameId}`,
+} as const;
+
+/** TTL for hot game state (24 hours - covers max game duration + buffer) */
+export const GAME_STATE_TTL_SECONDS = 24 * 60 * 60;
+
+/** TTL for ownership lock (30 seconds - must be renewed) */
+export const OWNERSHIP_TTL_SECONDS = 30;
+
+/** TTL for presence tracking (35 seconds - slightly longer than grace period) */
+export const PRESENCE_TTL_SECONDS = 35;
+
+/** Default time control buckets for matchmaking queues */
+export const TIME_CONTROL_BUCKETS = ["bullet", "blitz", "rapid"] as const;
+export type TimeControlBucket = (typeof TIME_CONTROL_BUCKETS)[number];

@@ -4,14 +4,28 @@ import express, { type Express, type Request, type Response } from "express";
 import { createServer, type Server as HttpServer } from "http";
 import { Redis, type Redis as RedisClient } from "ioredis";
 import { Pool } from "pg";
-import { WebSocketServer } from "ws";
 import { loadEnv, type Env } from "./config/env.js";
 import { createLogger } from "./lib/logger.js";
 import type { Logger, Level } from "pino";
 import { createHttpApp } from "./http/server.js";
+import { createGateway } from "./ws/gateway.js";
+import { ConnectionRegistry } from "./ws/connectionRegistry.js";
+import { createGameActor } from "./services/gameActor.js";
+import { createGameRegistry } from "./services/gameRegistry.js";
+import { createGameService } from "./services/gameService.js";
+import { createMatchmakingService } from "./services/matchmakingService.js";
+import { handleAuth } from "./ws/handlers/auth.js";
+import { handleQueueJoin } from "./ws/handlers/queueJoin.js";
+import { handleQueueLeave } from "./ws/handlers/queueLeave.js";
+import { handleGameJoin } from "./ws/handlers/gameJoin.js";
+import { handleGameMove } from "./ws/handlers/gameMove.js";
+import { handleGameResign } from "./ws/handlers/gameResign.js";
+import { handleGameDrawOffer } from "./ws/handlers/gameDrawOffer.js";
+import { handleGameDrawAccept } from "./ws/handlers/gameDrawAccept.js";
+import { handleGameDrawDecline } from "./ws/handlers/gameDrawDecline.js";
+import { handlePing } from "./ws/handlers/ping.js";
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
-const WS_MAX_PAYLOAD = 16 * 1024;
 
 export interface AppDeps {
   logger: Logger;
@@ -45,7 +59,7 @@ export function createApp(deps: AppDeps): Express {
 export interface RunningServer {
   app: Express;
   httpServer: HttpServer;
-  wss: WebSocketServer;
+  gateway: ReturnType<typeof createGateway>;
   shutdown: (signal: string) => Promise<void>;
 }
 
@@ -85,11 +99,67 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
     });
   });
 
-  const wss = new WebSocketServer({
-    server: httpServer,
-    path: "/ws",
-    perMessageDeflate: false,
-    maxPayload: WS_MAX_PAYLOAD,
+  // Initialize services (singletons)
+  const gameActor = createGameActor();
+  const gameRegistry = createGameRegistry({ redis });
+  createGameService({ redis });
+  createMatchmakingService({ redis });
+  const connectionRegistry = new ConnectionRegistry();
+
+  // Create WebSocket gateway with inline message dispatch
+  const gateway = createGateway(httpServer, {
+    redis,
+    connectionRegistry,
+    handleClientMessage: async (connection, message) => {
+      const clientMsg = message;
+      const msgType = clientMsg.type;
+      try {
+        switch (msgType) {
+          case "auth":
+            handleAuth(connection, clientMsg);
+            break;
+          case "queue.join":
+            await handleQueueJoin(connection, clientMsg);
+            break;
+          case "queue.leave":
+            await handleQueueLeave(connection, clientMsg);
+            break;
+          case "game.join":
+            await handleGameJoin(connection, clientMsg);
+            break;
+          case "game.move":
+            await handleGameMove(connection, clientMsg);
+            break;
+          case "game.resign":
+            await handleGameResign(connection, clientMsg);
+            break;
+          case "game.draw.offer":
+            await handleGameDrawOffer(connection, clientMsg);
+            break;
+          case "game.draw.accept":
+            await handleGameDrawAccept(connection, clientMsg);
+            break;
+          case "game.draw.decline":
+            await handleGameDrawDecline(connection, clientMsg);
+            break;
+          case "ping":
+            handlePing(connection, clientMsg);
+            break;
+          default: {
+            // Exhaustiveness check - if we reach here, it's an unknown type
+            const unknownMsg: never = clientMsg;
+            void unknownMsg;
+            const unknownType = msgType as string;
+            logger.warn({ type: unknownType }, "Unknown message type");
+            connection.sendError("unknown_message", `Unknown message type: ${unknownType}`);
+            break;
+          }
+        }
+      } catch (error) {
+        logger.error({ type: msgType, err: error }, "Handler error");
+        connection.sendError("handler_error", "Failed to process message");
+      }
+    },
   });
 
   let shutdownPromise: Promise<void> | null = null;
@@ -107,16 +177,14 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
     }, SHUTDOWN_TIMEOUT_MS);
     timer.unref();
 
-    for (const client of wss.clients) {
-      client.close(1001, "server shutting down");
-    }
+    // Shutdown gateway (closes all WS connections)
+    await gateway.shutdown();
 
-    await new Promise<void>((resolve, reject) => {
-      wss.close((error) => {
-        if (error) reject(error);
-        else resolve();
-      });
-    });
+    // Clear game actor queues
+    gameActor.clear();
+
+    // Clear game registry
+    gameRegistry.clear();
 
     await new Promise<void>((resolve, reject) => {
       httpServer.close((error) => {
@@ -132,7 +200,7 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
   }
 
   logger.info({ host: env.HOST, port: env.PORT }, "listening");
-  return { app, httpServer, wss, shutdown };
+  return { app, httpServer, gateway, shutdown };
 }
 
 function loadDotEnv(file = ".env"): void {

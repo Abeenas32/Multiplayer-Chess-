@@ -26,8 +26,32 @@ export const logoutBodySchema = z.strictObject({
   refreshToken: z.string().min(1),
 });
 
+// User routes
+export const userIdParamSchema = z.strictObject({
+  id: z.string().uuid("Invalid user ID format"),
+});
+
+export const userGamesQuerySchema = z.strictObject({
+  cursor: z.string().datetime({ offset: true }).optional().transform((v) => (v ? new Date(v) : undefined)),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
+
+// Game routes
+export const gameIdParamSchema = z.strictObject({
+  id: z.string().uuid("Invalid game ID format"),
+});
+
+// Leaderboard routes
+export const leaderboardQuerySchema = z.strictObject({
+  bucket: z.enum(["bullet", "blitz", "rapid"]),
+});
+
 export type RegisterBody = z.infer<typeof registerBodySchema>;
 export type LoginBody = z.infer<typeof loginBodySchema>;
 export type GuestBody = z.infer<typeof guestBodySchema>;
 export type RefreshBody = z.infer<typeof refreshBodySchema>;
 export type LogoutBody = z.infer<typeof logoutBodySchema>;
+export type UserIdParam = z.infer<typeof userIdParamSchema>;
+export type UserGamesQuery = z.infer<typeof userGamesQuerySchema>;
+export type GameIdParam = z.infer<typeof gameIdParamSchema>;
+export type LeaderboardQuery = z.infer<typeof leaderboardQuerySchema>;
