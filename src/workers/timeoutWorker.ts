@@ -80,13 +80,15 @@ export class TimeoutWorker {
             await gameService.handleTimeout(gameId);
           });
         } catch (error) {
-          logger.error({ gameId, err: error }, "Failed to enqueue timeout handling");
+          const err = error instanceof Error ? error : new Error(String(error));
+          logger.error({ gameId, err }, "Failed to enqueue timeout handling");
           // Re-add to sorted set for retry if game still exists
           // The handleTimeout will reschedule if game is still active
         }
       }
     } catch (error) {
-      logger.error({ err: error }, "Timeout worker poll error");
+      const err = error instanceof Error ? error : new Error(String(error));
+      logger.error({ err }, "Timeout worker poll error");
     }
   }
 
