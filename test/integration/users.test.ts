@@ -7,6 +7,33 @@ import { v4 as uuidv4 } from "uuid";
 const app = getTestApp();
 const db = getTestDb();
 
+interface UserResponse {
+  id: string;
+  username: string;
+  ratings: {
+    blitz: { rating: number; deviation: number; volatility: number; gamesPlayed: number } | null;
+    rapid: { rating: number; deviation: number; volatility: number; gamesPlayed: number } | null;
+    bullet: { rating: number; deviation: number; volatility: number; gamesPlayed: number } | null;
+  };
+  ratingHistory: Array<{
+    gameId: string;
+    before: { rating: number; deviation: number; volatility: number };
+    after: { rating: number; deviation: number; volatility: number };
+  }>;
+}
+
+interface GamesResponse {
+  games: Array<{
+    id: string;
+    moves: Array<{ ply: number; san: string; uci: string }>;
+  }>;
+  nextCursor?: string;
+}
+
+interface ErrorResponse {
+  error: string;
+}
+
 describe("Users Routes - Integration", () => {
   let testUserId: string;
   let testUser2Id: string;
@@ -69,17 +96,18 @@ describe("Users Routes - Integration", () => {
       const response = await request(app).get(`/users/${testUserId}`);
 
       expect(response.status).toBe(200);
-      expect(response.body.id).toBe(testUserId);
-      expect(response.body.username).toBe("player1");
-      expect(response.body.ratings.blitz).toEqual(
+      const body = response.body as UserResponse;
+      expect(body.id).toBe(testUserId);
+      expect(body.username).toBe("player1");
+      expect(body.ratings.blitz).toEqual(
         expect.objectContaining({ rating: 1600, deviation: 200, volatility: 50, gamesPlayed: 10 }),
       );
-      expect(response.body.ratings.rapid).toEqual(
+      expect(body.ratings.rapid).toEqual(
         expect.objectContaining({ rating: 1700, deviation: 180, volatility: 45, gamesPlayed: 15 }),
       );
-      expect(response.body.ratings.bullet).toBeNull();
-      expect(response.body.ratingHistory).toHaveLength(1);
-      expect(response.body.ratingHistory[0]).toEqual(
+      expect(body.ratings.bullet).toBeNull();
+      expect(body.ratingHistory).toHaveLength(1);
+      expect(body.ratingHistory[0]).toEqual(
         expect.objectContaining({
           gameId: testGameId,
           before: { rating: 1500, deviation: 350, volatility: 60 },
@@ -91,13 +119,15 @@ describe("Users Routes - Integration", () => {
     it("returns 404 for non-existent user", async () => {
       const response = await request(app).get(`/users/${uuidv4()}`);
       expect(response.status).toBe(404);
-      expect(response.body.error).toBe("not_found");
+      const body = response.body as ErrorResponse;
+      expect(body.error).toBe("not_found");
     });
 
     it("returns 400 for invalid UUID", async () => {
       const response = await request(app).get("/users/not-a-uuid");
       expect(response.status).toBe(400);
-      expect(response.body.error).toBe("validation_error");
+      const body = response.body as ErrorResponse;
+      expect(body.error).toBe("validation_error");
     });
   });
 
@@ -106,10 +136,11 @@ describe("Users Routes - Integration", () => {
       const response = await request(app).get(`/users/${testUserId}/games`);
 
       expect(response.status).toBe(200);
-      expect(response.body.games).toHaveLength(1);
-      expect(response.body.games[0].id).toBe(testGameId);
-      expect(response.body.games[0].moves).toHaveLength(4);
-      expect(response.body.games[0].moves[0].san).toBe("e4");
+      const body = response.body as GamesResponse;
+      expect(body.games).toHaveLength(1);
+      expect(body.games[0]!.id).toBe(testGameId);
+      expect(body.games[0]!.moves).toHaveLength(4);
+      expect(body.games[0]!.moves[0]!.san).toBe("e4");
     });
 
     it("supports cursor-based pagination", async () => {
@@ -133,20 +164,23 @@ describe("Users Routes - Integration", () => {
 
       const response = await request(app).get(`/users/${testUserId}/games?limit=3`);
       expect(response.status).toBe(200);
-      expect(response.body.games).toHaveLength(3);
-      expect(response.body.nextCursor).toBeDefined();
+      const body = response.body as GamesResponse;
+      expect(body.games).toHaveLength(3);
+      expect(body.nextCursor).toBeDefined();
     });
 
     it("returns 404 for non-existent user", async () => {
       const response = await request(app).get(`/users/${uuidv4()}/games`);
       expect(response.status).toBe(404);
-      expect(response.body.error).toBe("not_found");
+      const body = response.body as ErrorResponse;
+      expect(body.error).toBe("not_found");
     });
 
     it("returns 400 for invalid limit", async () => {
       const response = await request(app).get(`/users/${testUserId}/games?limit=200`);
       expect(response.status).toBe(400);
-      expect(response.body.error).toBe("validation_error");
+      const body = response.body as ErrorResponse;
+      expect(body.error).toBe("validation_error");
     });
   });
 });

@@ -7,6 +7,26 @@ import { v4 as uuidv4 } from "uuid";
 const app = getTestApp();
 const db = getTestDb();
 
+// Type definitions for test response bodies
+interface GameResponse {
+  id: string;
+  whiteId: string;
+  blackId: string;
+  timeControl: { initialMs: number; incrementMs: number };
+  status: string;
+  result: string | null;
+  resultReason: string | null;
+  pgn: string | null;
+  finalFen: string | null;
+  startedAt: string;
+  endedAt: string | null;
+  moves: Array<{ ply: number; san: string; uci: string; timeSpentMs: number }>;
+}
+
+interface ErrorResponse {
+  error: string;
+}
+
 describe("Games Routes - Integration", () => {
   let testUserId: string;
   let testUser2Id: string;
@@ -54,25 +74,28 @@ describe("Games Routes - Integration", () => {
       const response = await request(app).get(`/games/${testGameId}`);
 
       expect(response.status).toBe(200);
-      expect(response.body.id).toBe(testGameId);
-      expect(response.body.whiteId).toBe(testUserId);
-      expect(response.body.blackId).toBe(testUser2Id);
-      expect(response.body.result).toBe("1-0");
-      expect(response.body.resultReason).toBe("checkmate");
-      expect(response.body.moves).toHaveLength(4);
-      expect(response.body.moves[0].san).toBe("e4");
+      const body = response.body as GameResponse;
+      expect(body.id).toBe(testGameId);
+      expect(body.whiteId).toBe(testUserId);
+      expect(body.blackId).toBe(testUser2Id);
+      expect(body.result).toBe("1-0");
+      expect(body.resultReason).toBe("checkmate");
+      expect(body.moves).toHaveLength(4);
+      expect(body.moves[0]?.san).toBe("e4");
     });
 
     it("returns 404 for non-existent game", async () => {
       const response = await request(app).get(`/games/${uuidv4()}`);
       expect(response.status).toBe(404);
-      expect(response.body.error).toBe("not_found");
+      const body = response.body as ErrorResponse;
+      expect(body.error).toBe("not_found");
     });
 
     it("returns 400 for invalid UUID", async () => {
       const response = await request(app).get("/games/not-a-uuid");
       expect(response.status).toBe(400);
-      expect(response.body.error).toBe("validation_error");
+      const body = response.body as ErrorResponse;
+      expect(body.error).toBe("validation_error");
     });
 
     it("returns 400 for active (non-finished) game", async () => {
@@ -88,7 +111,8 @@ describe("Games Routes - Integration", () => {
 
       const response = await request(app).get(`/games/${activeGameId}`);
       expect(response.status).toBe(400);
-      expect(response.body.error).toBe("invalid_state");
+      const body = response.body as ErrorResponse;
+      expect(body.error).toBe("invalid_state");
     });
   });
 
@@ -106,7 +130,8 @@ describe("Games Routes - Integration", () => {
     it("returns 404 for non-existent game", async () => {
       const response = await request(app).get(`/games/${uuidv4()}/pgn`);
       expect(response.status).toBe(404);
-      expect(response.body.error).toBe("not_found");
+      const body = response.body as ErrorResponse;
+      expect(body.error).toBe("not_found");
     });
 
     it("returns 400 for active (non-finished) game", async () => {
@@ -122,7 +147,8 @@ describe("Games Routes - Integration", () => {
 
       const response = await request(app).get(`/games/${activeGameId}/pgn`);
       expect(response.status).toBe(400);
-      expect(response.body.error).toBe("invalid_state");
+      const body = response.body as ErrorResponse;
+      expect(body.error).toBe("invalid_state");
     });
 
     it("returns 404 for finished game without PGN", async () => {
@@ -143,7 +169,8 @@ describe("Games Routes - Integration", () => {
 
       const response = await request(app).get(`/games/${noPgnGameId}/pgn`);
       expect(response.status).toBe(404);
-      expect(response.body.error).toBe("not_found");
+      const body = response.body as ErrorResponse;
+      expect(body.error).toBe("not_found");
     });
   });
 });

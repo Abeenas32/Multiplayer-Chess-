@@ -1,14 +1,17 @@
 /**
  * Game Service - Business logic for game lifecycle and move handling.
- * Orchestrates Game domain, Redis persistence, and GameActor sequencing.
+ * Orchestrates Game domain, Clock domain, Redis persistence, and GameActor sequencing.
  */
 import { Game } from "../domain/game.js";
+import { Clock } from "../domain/clock.js";
+import { getRatingService } from "./ratingService.js";
 import type { GameSnapshot, AppliedMove, MoveCommand, ResignSuccess, DrawOfferSuccess, DrawAcceptSuccess, DrawDeclineSuccess, TimeControl, Player } from "../domain/types.js";
 import type { GameResult } from "../domain/result.js";
 import { createLogger } from "../lib/logger.js";
 import { RedisKeys } from "../redis/keys.js";
 import { getGameActor } from "./gameActor.js";
 import { getGameRegistry } from "./gameRegistry.js";
+import { getTimeoutWorker } from "../workers/timeoutWorker.js";
 import type { Connection } from "../ws/connection.js";
 import type { ServerGameStateMessage, ServerGameMoveMessage, ServerGameEndMessage, ServerGameDrawOfferedMessage } from "../ws/protocol.js";
 import type { Redis } from "ioredis";
@@ -23,6 +26,7 @@ export class GameService {
   private readonly deps: GameServiceDeps;
   private readonly actor = getGameActor();
   private readonly registry = getGameRegistry();
+  private readonly gameClocks = new Map<string, Clock>();
 
   constructor(deps: GameServiceDeps) {
     this.deps = deps;
@@ -41,6 +45,18 @@ export class GameService {
       black,
       timeControl,
     });
+
+    // Create and start clock
+    const clock = Clock.create(timeControl);
+    clock.start();
+    this.gameClocks.set(gameId, clock);
+
+    // Schedule initial timeout
+    const deadline = clock.flagDeadline();
+    if (deadline !== null) {
+      const deadlineMs = Number(deadline / 1_000_000n); // Convert ns to ms
+      await getTimeoutWorker().schedule(gameId, deadlineMs);
+    }
 
     // Cache in registry
     this.registry.create(game);
@@ -68,8 +84,12 @@ export class GameService {
       return;
     }
 
-    // Build game state message with current clocks (placeholder for Phase 7)
-    const clocks = { whiteMs: snapshot.timeControl.initialMs, blackMs: snapshot.timeControl.initialMs };
+    // Get current clocks
+    const clock = this.gameClocks.get(gameId);
+    const currentClocks = clock
+      ? { whiteMs: clock.remaining("w"), blackMs: clock.remaining("b") }
+      : { whiteMs: snapshot.timeControl.initialMs, blackMs: snapshot.timeControl.initialMs };
+
     const publicView = game.toPublicView();
 
     const stateMessage: ServerGameStateMessage = {
@@ -88,7 +108,7 @@ export class GameService {
       moves: snapshot.moves.map((m) => ({ ply: m.ply, san: m.san, uci: m.uci })),
       drawOffer: snapshot.drawOffer,
       legalMoves: publicView.legalMoves,
-      clocks,
+      clocks: currentClocks,
       startedAt: snapshot.startedAt,
     };
 
@@ -108,10 +128,23 @@ export class GameService {
         return null; // Caller will send error
       }
 
+      // Switch turn on clock
+      const clock = this.gameClocks.get(gameId);
+      if (clock) {
+        clock.switchTurn();
+
+        // Reschedule timeout with new deadline
+        const deadline = clock.flagDeadline();
+        if (deadline !== null) {
+          const deadlineMs = Number(deadline / 1_000_000n);
+          await getTimeoutWorker().schedule(gameId, deadlineMs);
+        }
+      }
+
       // Save updated state
       await this.registry.save(game);
 
-      // Broadcast move to both players
+      // Broadcast move to both players with current clocks
       await this.broadcastGameMove(gameId, result);
 
       // Check for game end
@@ -198,22 +231,106 @@ export class GameService {
     });
   }
 
+  /** Handle timeout - called by TimeoutWorker via GameActor */
+  async handleTimeout(gameId: string): Promise<void> {
+    // Verify game exists
+    await this.registry.getOrThrow(gameId);
+    const clock = this.gameClocks.get(gameId);
+
+    if (!clock) {
+      logger.warn({ gameId }, "Timeout triggered but no clock found");
+      return;
+    }
+
+    // Re-check: has the current player's flag actually fallen?
+    const currentTurn = clock.getTurn();
+    const remainingMs = clock.remaining(currentTurn);
+
+    if (remainingMs > 0) {
+      // Clock was refreshed by a move - reschedule timeout
+      const deadline = clock.flagDeadline();
+      if (deadline !== null) {
+        const deadlineMs = Number(deadline / 1_000_000n);
+        await getTimeoutWorker().schedule(gameId, deadlineMs);
+      }
+      return;
+    }
+
+    // Flag has fallen - current player loses on time
+    const loser = currentTurn;
+    const result = loser === "w"
+      ? { result: "0-1" as const, reason: "timeout" as const, winner: "b" as const }
+      : { result: "1-0" as const, reason: "timeout" as const, winner: "w" as const };
+
+    logger.info({ gameId, loser, reason: "timeout" }, "Game ended by timeout");
+
+    await this.endGame(gameId, result);
+  }
+
+  /** Handle abandonment - called by AbandonmentWorker via GameActor */
+  async handleAbandonment(gameId: string, userId: string): Promise<void> {
+    const game = await this.registry.getOrThrow(gameId);
+    const snapshot = game.toSnapshot();
+
+    // Determine which player abandoned
+    const isWhite = snapshot.white.id === userId;
+    const isBlack = snapshot.black.id === userId;
+
+    if (!isWhite && !isBlack) {
+      logger.warn({ gameId, userId }, "Abandonment for non-participant");
+      return;
+    }
+
+    // Abandoning player loses
+    const result = isWhite
+      ? { result: "0-1" as const, reason: "abandonment" as const, winner: "b" as const }
+      : { result: "1-0" as const, reason: "abandonment" as const, winner: "w" as const };
+
+    logger.info({ gameId, userId, reason: "abandonment" }, "Game ended by abandonment");
+
+    await this.endGame(gameId, result);
+  }
+
   /** End a game and persist to database */
   private async endGame(gameId: string, result: GameResult): Promise<void> {
-    await this.registry.getOrThrow(gameId);
+    // Verify game exists
+    const game = await this.registry.getOrThrow(gameId);
+    const snapshot = game.toSnapshot();
+    const clock = this.gameClocks.get(gameId);
 
-    // TODO: Phase 2 integration - persist to PostgreSQL via gameRepo.insertFinishedGame
-    // For now, just log and clean up
+    // Cancel timeout
+    await getTimeoutWorker().cancel(gameId);
+
+    // Get final clocks
+    const finalClocks = clock
+      ? { whiteMs: clock.remaining("w"), blackMs: clock.remaining("b") }
+      : { whiteMs: 0, blackMs: 0 };
+
     logger.info({ gameId, result }, "Game ended");
 
-    // Broadcast game end
+    // Broadcast game end with final clocks
     const endMessage: ServerGameEndMessage = {
       type: "game.end",
       gameId,
       result: { result: result.result, reason: result.reason, winner: result.winner },
-      clocks: { whiteMs: 0, blackMs: 0 }, // TODO: Phase 7 - actual clocks
+      clocks: finalClocks,
     };
     await this.broadcastToGame(gameId, endMessage);
+
+    // Apply rating changes
+    try {
+      const ratingService = getRatingService();
+      await ratingService.applyGameResult(
+        gameId,
+        snapshot.white.id,
+        snapshot.black.id,
+        snapshot.timeControl,
+        result,
+      );
+    } catch (error) {
+      logger.error({ gameId, err: error }, "Failed to apply rating changes");
+      // Don't throw - game is already ended, ratings can be reconciled later
+    }
 
     // Clean up
     await this.cleanupGame(gameId);
@@ -221,14 +338,18 @@ export class GameService {
 
   /** Broadcast a move to all players in a game */
   private async broadcastGameMove(gameId: string, result: AppliedMove): Promise<void> {
-    // TODO: Phase 7 - get actual clocks
+    const clock = this.gameClocks.get(gameId);
+    const currentClocks = clock
+      ? { whiteMs: clock.remaining("w"), blackMs: clock.remaining("b") }
+      : { whiteMs: 0, blackMs: 0 };
+
     const message: ServerGameMoveMessage = {
       type: "game.move",
       gameId,
       ply: result.ply,
       uci: result.uci,
       san: result.san,
-      clocks: { whiteMs: 0, blackMs: 0 },
+      clocks: currentClocks,
     };
     await this.broadcastToGame(gameId, message);
   }
@@ -247,6 +368,7 @@ export class GameService {
   /** Clean up game resources */
   private async cleanupGame(gameId: string): Promise<void> {
     this.registry.evict(gameId);
+    this.gameClocks.delete(gameId);
     await this.deps.redis.del(RedisKeys.gameState(gameId));
     await this.deps.redis.del(RedisKeys.gamePlayers(gameId));
     // TODO: Clean up presence keys
@@ -283,7 +405,7 @@ export function getGameService(): GameService {
   return gameServiceInstance;
 }
 
-// Export for handlers
+// Export for handlers (only public methods)
 export const gameService = {
   createGame: (gameId: string, white: Player, black: Player, timeControl: TimeControl) =>
     getGameService().createGame(gameId, white, black, timeControl),
@@ -299,6 +421,8 @@ export const gameService = {
     getGameService().handleDrawAccept(userId, gameId),
   handleDrawDecline: (userId: string, gameId: string) =>
     getGameService().handleDrawDecline(userId, gameId),
+  handleTimeout: (gameId: string) => getGameService().handleTimeout(gameId),
+  handleAbandonment: (gameId: string, userId: string) => getGameService().handleAbandonment(gameId, userId),
   saveHotState: (gameId: string) => getGameService().saveHotState(gameId),
   loadHotState: (gameId: string) => getGameService().loadHotState(gameId),
 };

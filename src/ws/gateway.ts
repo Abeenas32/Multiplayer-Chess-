@@ -5,6 +5,7 @@ import { WebSocketServer, WebSocket } from "ws";
 import type { Server as HttpServer } from "http";
 import { verifyAccessToken } from "../lib/crypto.js";
 import { createLogger } from "../lib/logger.js";
+import { loadEnv } from "../config/env.js";
 import { Connection } from "./connection.js";
 import { ConnectionRegistry } from "./connectionRegistry.js";
 import type { ClientMessage } from "./protocol.js";
@@ -34,9 +35,16 @@ export interface GatewayDeps {
 export class Gateway {
   private readonly wss: WebSocketServer;
   private readonly deps: GatewayDeps;
+  private readonly allowedOrigins: string[];
 
   constructor(httpServer: HttpServer, deps: GatewayDeps) {
     this.deps = deps;
+
+    // Load allowed origins from environment
+    const env = loadEnv();
+    this.allowedOrigins = env.ALLOWED_ORIGINS
+      ? env.ALLOWED_ORIGINS.split(",").map((o) => o.trim()).filter((o) => o.length > 0)
+      : [];
 
     this.wss = new WebSocketServer({
       server: httpServer,
@@ -52,19 +60,28 @@ export class Gateway {
       logger.error({ err: error }, "WebSocket server error");
     });
 
-    logger.info("WebSocket gateway initialized on /ws");
+    logger.info({ allowedOrigins: this.allowedOrigins }, "WebSocket gateway initialized on /ws");
   }
 
   /** Verify client during WebSocket upgrade - authenticate via access token */
   private verifyClient(info: { origin: string; req: IncomingMessage }, callback: (result: boolean) => void): void {
-    const { req } = info;
+    const { req, origin } = info;
     const typedReq = req as RequestWithUser;
 
-    // Check origin if configured
-    const origin = req.headers.origin;
-    if (origin) {
-      // TODO: Validate against ALLOWED_ORIGINS from env
-      logger.debug({ origin }, "WebSocket connection attempt");
+    // Validate origin against allowlist
+    if (this.allowedOrigins.length > 0) {
+      if (!origin) {
+        logger.warn("WebSocket upgrade rejected: missing origin header");
+        callback(false);
+        return;
+      }
+      if (!this.allowedOrigins.includes(origin)) {
+        logger.warn({ origin, allowed: this.allowedOrigins }, "WebSocket upgrade rejected: origin not allowed");
+        callback(false);
+        return;
+      }
+    } else if (origin) {
+      logger.debug({ origin }, "WebSocket connection attempt (no origin allowlist configured)");
     }
 
     // Extract token from query string or Authorization header
@@ -116,7 +133,7 @@ export class Gateway {
       redis: this.deps.redis,
       userId,
       username,
-      send: (message: any) => this.deps.handleClientMessage(connection, message),
+      send: (message: ClientMessage) => this.deps.handleClientMessage(connection, message),
       close: (code, reason) => {
         this.deps.connectionRegistry.unregister(userId);
         socket.close(code, reason);

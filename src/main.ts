@@ -14,6 +14,10 @@ import { createGameActor } from "./services/gameActor.js";
 import { createGameRegistry } from "./services/gameRegistry.js";
 import { createGameService } from "./services/gameService.js";
 import { createMatchmakingService } from "./services/matchmakingService.js";
+import { createTimeoutWorker } from "./workers/timeoutWorker.js";
+import { createMatchmakerWorker } from "./workers/matchmakerWorker.js";
+import { createPresenceService } from "./services/presenceService.js";
+import { createAbandonmentWorker } from "./workers/abandonmentWorker.js";
 import { handleAuth } from "./ws/handlers/auth.js";
 import { handleQueueJoin } from "./ws/handlers/queueJoin.js";
 import { handleQueueLeave } from "./ws/handlers/queueLeave.js";
@@ -104,6 +108,10 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
   const gameRegistry = createGameRegistry({ redis });
   createGameService({ redis });
   createMatchmakingService({ redis });
+  createPresenceService(redis); // Presence service for reconnection/abandonment
+  createTimeoutWorker(redis).start(); // Start timeout worker for server-side clocks
+  createMatchmakerWorker().start(); // Start matchmaker worker for pairing
+  createAbandonmentWorker(redis).start(); // Start abandonment worker
   const connectionRegistry = new ConnectionRegistry();
 
   // Create WebSocket gateway with inline message dispatch
@@ -176,6 +184,18 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
       process.exit(1);
     }, SHUTDOWN_TIMEOUT_MS);
     timer.unref();
+
+    // Stop timeout worker
+    const { getTimeoutWorker } = await import("./workers/timeoutWorker.js");
+    getTimeoutWorker().stop();
+
+    // Stop matchmaker worker
+    const { getMatchmakerWorker } = await import("./workers/matchmakerWorker.js");
+    getMatchmakerWorker().stop();
+
+    // Stop abandonment worker
+    const { getAbandonmentWorker } = await import("./workers/abandonmentWorker.js");
+    getAbandonmentWorker().stop();
 
     // Shutdown gateway (closes all WS connections)
     await gateway.shutdown();

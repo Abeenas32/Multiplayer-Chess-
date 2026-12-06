@@ -9,6 +9,23 @@ const db = getTestDb();
 
 type Bucket = (typeof timeControlBucket.enumValues)[number];
 
+interface LeaderboardResponse {
+  bucket: string;
+  leaderboard: Array<{
+    userId: string;
+    username: string;
+    rating: number;
+    deviation: number;
+    volatility: number;
+    gamesPlayed: number;
+    timeControlBucket: string;
+  }>;
+}
+
+interface ErrorResponse {
+  error: string;
+}
+
 describe("Leaderboard Routes - Integration", () => {
   beforeEach(async () => {
     // Create test users with ratings
@@ -42,53 +59,59 @@ describe("Leaderboard Routes - Integration", () => {
       const response = await request(app).get("/leaderboard?bucket=blitz");
 
       expect(response.status).toBe(200);
-      expect(response.body.bucket).toBe("blitz");
-      expect(response.body.leaderboard).toHaveLength(5);
-      expect(response.body.leaderboard[0].username).toBe("player1");
-      expect(response.body.leaderboard[0].rating).toBe(2000);
-      expect(response.body.leaderboard[1].username).toBe("player2");
-      expect(response.body.leaderboard[1].rating).toBe(1900);
-      expect(response.body.leaderboard[4].username).toBe("player5");
-      expect(response.body.leaderboard[4].rating).toBe(1600);
+      const body = response.body as LeaderboardResponse;
+      expect(body.bucket).toBe("blitz");
+      expect(body.leaderboard).toHaveLength(5);
+      expect(body.leaderboard[0]!.username).toBe("player1");
+      expect(body.leaderboard[0]!.rating).toBe(2000);
+      expect(body.leaderboard[1]!.username).toBe("player2");
+      expect(body.leaderboard[1]!.rating).toBe(1900);
+      expect(body.leaderboard[4]!.username).toBe("player5");
+      expect(body.leaderboard[4]!.rating).toBe(1600);
     });
 
     it("returns top players for rapid bucket", async () => {
       const response = await request(app).get("/leaderboard?bucket=rapid");
 
       expect(response.status).toBe(200);
-      expect(response.body.bucket).toBe("rapid");
-      expect(response.body.leaderboard).toHaveLength(1);
-      expect(response.body.leaderboard[0].username).toBe("player1");
-      expect(response.body.leaderboard[0].rating).toBe(2100);
+      const body = response.body as LeaderboardResponse;
+      expect(body.bucket).toBe("rapid");
+      expect(body.leaderboard).toHaveLength(1);
+      expect(body.leaderboard[0]!.username).toBe("player1");
+      expect(body.leaderboard[0]!.rating).toBe(2100);
     });
 
     it("returns top players for bullet bucket", async () => {
       const response = await request(app).get("/leaderboard?bucket=bullet");
 
       expect(response.status).toBe(200);
-      expect(response.body.bucket).toBe("bullet");
-      expect(response.body.leaderboard).toHaveLength(1);
-      expect(response.body.leaderboard[0].username).toBe("player2");
-      expect(response.body.leaderboard[0].rating).toBe(1950);
+      const body = response.body as LeaderboardResponse;
+      expect(body.bucket).toBe("bullet");
+      expect(body.leaderboard).toHaveLength(1);
+      expect(body.leaderboard[0]!.username).toBe("player2");
+      expect(body.leaderboard[0]!.rating).toBe(1950);
     });
 
     it("returns 400 for invalid bucket", async () => {
       const response = await request(app).get("/leaderboard?bucket=invalid");
       expect(response.status).toBe(400);
-      expect(response.body.error).toBe("validation_error");
+      const body = response.body as ErrorResponse;
+      expect(body.error).toBe("validation_error");
     });
 
     it("returns 400 for missing bucket parameter", async () => {
       const response = await request(app).get("/leaderboard");
       expect(response.status).toBe(400);
-      expect(response.body.error).toBe("validation_error");
+      const body = response.body as ErrorResponse;
+      expect(body.error).toBe("validation_error");
     });
 
     it("includes all rating fields in response", async () => {
       const response = await request(app).get("/leaderboard?bucket=blitz");
 
       expect(response.status).toBe(200);
-      const entry = response.body.leaderboard[0];
+      const body = response.body as LeaderboardResponse;
+      const entry = body.leaderboard[0]!;
       expect(entry).toHaveProperty("userId");
       expect(entry).toHaveProperty("username");
       expect(entry).toHaveProperty("rating");
