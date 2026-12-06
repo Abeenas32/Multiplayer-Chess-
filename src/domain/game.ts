@@ -259,7 +259,8 @@ export class Game {
     if (!side) {
       return failure("not_participant", "player is not in this game");
     }
-    const result = side === "w" ? blackWin(GameEndReason.resignation) : whiteWin(GameEndReason.resignation);
+    const result =
+      side === "w" ? blackWin(GameEndReason.resignation) : whiteWin(GameEndReason.resignation);
     this.finish(result);
     return { ok: true, result: { ...result } };
   }
@@ -445,7 +446,11 @@ function toUci(move: Move): string {
 
 function sameMove(recorded: RecordedMove, notation: string): boolean {
   if (notation.length === 0) return false;
-  return notation === recorded.uci || notation.toLowerCase() === recorded.uci || notation === recorded.san;
+  return (
+    notation === recorded.uci ||
+    notation.toLowerCase() === recorded.uci ||
+    notation === recorded.san
+  );
 }
 
 function missingPromotion(chess: Chess, notation: string): boolean {
@@ -471,5 +476,7 @@ function missingPromotion(chess: Chess, notation: string): boolean {
   }
 
   const stripped = notation.toLowerCase();
-  return promotions.some((move) => move.san.replace(/=[qrbn][+#]?$/i, "").toLowerCase() === stripped);
+  return promotions.some(
+    (move) => move.san.replace(/=[qrbn][+#]?$/i, "").toLowerCase() === stripped,
+  );
 }

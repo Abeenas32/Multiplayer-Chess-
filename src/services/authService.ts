@@ -1,17 +1,15 @@
 import { Redis } from "ioredis";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { createUser, getUserByUsername, getUserById } from "../db/repos/userRepo.js";
 import { hashPassword, verifyPassword, createAccessToken, createRefreshToken, hashRefreshToken, verifyAccessToken, REFRESH_TOKEN_TTL_SECONDS } from "../lib/crypto.js";
 import { RedisKeys } from "../redis/keys.js";
 import type { User } from "../db/schema.js";
 
-// Load Lua script for atomic refresh token rotation (lazy loaded in constructor)
+// Load Lua script for atomic refresh token rotation
 function loadRotateRefreshLua(): string {
-  const __filename = fileURLToPath(import.meta.url);
-  const __dirname = dirname(__filename);
-  return readFileSync(join(__dirname, "../../redis/lua/rotateRefresh.lua"), "utf8");
+  // Use process.cwd() for reliable path resolution under tsx/Node
+  return readFileSync(join(process.cwd(), "src/redis/lua/rotateRefresh.lua"), "utf8");
 }
 
 export interface AuthTokens {

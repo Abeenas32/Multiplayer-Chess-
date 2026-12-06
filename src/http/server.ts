@@ -19,10 +19,14 @@ export interface HttpServerDeps {
 }
 
 export function createHttpApp(deps: HttpServerDeps): Express {
+  console.log("[DEBUG] createHttpApp: start");
   const env = loadEnv();
+  console.log("[DEBUG] createHttpApp: loadEnv done");
   const logger = createLogger({ level: env.LOG_LEVEL === "silent" ? "fatal" : (env.LOG_LEVEL as Level) });
+  console.log("[DEBUG] createHttpApp: createLogger done");
 
   const app = express();
+  console.log("[DEBUG] createHttpApp: express() done");
 
   // Trust proxy for rate limiting and secure cookies behind reverse proxy (nginx)
   app.set("trust proxy", 1);
@@ -52,8 +56,10 @@ export function createHttpApp(deps: HttpServerDeps): Express {
 
   // CORS - only allow configured origins
   const allowedOrigins = env.ALLOWED_ORIGINS?.split(",").map((o) => o.trim()) ?? [];
+  // Handle "*" wildcard for allowing all origins (cors package requires string "*" or boolean true, not array ["*"])
+  const corsOrigin = allowedOrigins.includes("*") ? "*" : (allowedOrigins.length > 0 ? allowedOrigins : false);
   app.use(cors({
-    origin: allowedOrigins.length > 0 ? allowedOrigins : false,
+    origin: corsOrigin,
     credentials: true,
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"],
@@ -91,7 +97,10 @@ export function createHttpApp(deps: HttpServerDeps): Express {
   });
 
   // Auth middleware - adds req.user if valid token
-  app.use(createAuthMiddleware(deps.redis));
+  // createAuthMiddleware returns async middleware; Express 5 handles promises, Express 4 needs wrapper
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    Promise.resolve(createAuthMiddleware(deps.redis)(req, res, next)).catch(next);
+  });
 
   // Health check (no auth required, no rate limit)
   app.get("/health", (_request: Request, response: Response) => {
@@ -105,7 +114,9 @@ export function createHttpApp(deps: HttpServerDeps): Express {
   });
 
   // Initialize auth service
+  console.log("[DEBUG] createHttpApp: creating AuthService");
   const authService = new AuthService({ redis: deps.redis });
+  console.log("[DEBUG] createHttpApp: AuthService created");
 
   // Register auth routes with rate limiting
   app.use("/auth/register", strictAuthLimiter);

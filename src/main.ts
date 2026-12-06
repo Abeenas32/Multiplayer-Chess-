@@ -68,7 +68,12 @@ export interface RunningServer {
 }
 
 export async function startServer(env: Env, logger: Logger): Promise<RunningServer> {
-  const pool = new Pool({ connectionString: env.DATABASE_URL, max: 10 });
+  const pool = new Pool({
+    connectionString: env.DATABASE_URL,
+    max: 10,
+    connectionTimeoutMillis: 5_000,
+    idleTimeoutMillis: 30_000,
+  });
   pool.on("error", (error: Error) => {
     logger.error({ err: error }, "postgres pool error");
   });
@@ -78,16 +83,44 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
     maxRetriesPerRequest: 1,
     enableOfflineQueue: false,
     connectTimeout: 5_000,
+    retryStrategy: (times) => {
+      if (times > 1) return null; // Stop retrying after 1 attempt
+      return 100;
+    },
   });
   redis.on("error", (error: Error) => {
     logger.error({ err: error }, "redis error");
   });
 
-  await pool.query("SELECT 1");
-  await redis.connect();
-  const pong = await redis.ping();
-  if (pong !== "PONG") {
-    throw new Error("Redis ping failed");
+  // Test connections with timeout - fail fast if DB/Redis unavailable
+  try {
+    await Promise.race([
+      pool.query("SELECT 1"),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("Postgres connection timeout")), 5_000)
+      ),
+    ]);
+    logger.info("Postgres connection verified");
+  } catch (error) {
+    logger.error({ err: error }, "Failed to connect to Postgres");
+    throw new Error(`Postgres unavailable: ${error instanceof Error ? error.message : String(error)}`);
+  }
+
+  try {
+    await Promise.race([
+      redis.connect(),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("Redis connection timeout")), 5_000)
+      ),
+    ]);
+    const pong = await redis.ping();
+    if (pong !== "PONG") {
+      throw new Error("Redis ping failed");
+    }
+    logger.info("Redis connection verified");
+  } catch (error) {
+    logger.error({ err: error }, "Failed to connect to Redis");
+    throw new Error(`Redis unavailable: ${error instanceof Error ? error.message : String(error)}`);
   }
 
   logger.info("Creating HTTP server with auth routes");
@@ -264,6 +297,7 @@ export async function boot(): Promise<void> {
   const onSignal = (signal: NodeJS.Signals): void => {
     void server.shutdown(signal).then(
       () => {
+        logger.info("Server shutting down suffessfully");
         process.exit(0);
       },
       (error: unknown) => {

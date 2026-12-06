@@ -38,6 +38,9 @@ services:
       LOG_LEVEL: info
       DATABASE_URL: postgres://chess:chess@postgres:5432/chess
       REDIS_URL: redis://redis:6379
+      JWT_PRIVATE_KEY: "ENJxnN3c8oPgXGEZ47zDqeKDs4d7K4bq"
+      JWT_PUBLIC_KEY: "ENJxnN3c8oPgXGEZ47zDqeKDs4d7K4bq"
+      ALLOWED_ORIGINS: "*"
     depends_on:
       postgres:
         condition: service_healthy

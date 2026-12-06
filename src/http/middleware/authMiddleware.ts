@@ -17,7 +17,8 @@ export function createAuthMiddleware(redis: Redis) {
   const authService = authServiceInstance;
   const logger = createLogger({ level: "info" });
 
-  return (request: AuthenticatedRequest, _response: Response, next: NextFunction): void => {
+  // Return async middleware function - Express will await the returned promise
+  return async (request: AuthenticatedRequest, _response: Response, next: NextFunction): Promise<void> => {
     const authHeader = request.headers.authorization;
     if (!authHeader?.startsWith("Bearer ")) {
       next();
@@ -26,21 +27,16 @@ export function createAuthMiddleware(redis: Redis) {
 
     const token = authHeader.slice(7);
 
-    // Properly handle async with promise
-    const promise = (async () => {
-      try {
-        const payload = await authService.verifyAccessToken(token);
-        if (payload) {
-          request.user = { userId: payload.userId };
-        }
-      } catch (error) {
-        // Token verification failed - log but don't block, let routes handle auth requirements
-        logger.debug({ err: error }, "Access token verification failed");
+    try {
+      const payload = await authService.verifyAccessToken(token);
+      if (payload) {
+        request.user = { userId: payload.userId };
       }
-    })();
-
-    // Wait for the promise to complete before calling next
-    promise.then(() => next()).catch(next);
+    } catch (error) {
+      // Token verification failed - log but don't block, let routes handle auth requirements
+      logger.debug({ err: error }, "Access token verification failed");
+    }
+    next();
   };
 }
 
