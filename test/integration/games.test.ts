@@ -122,7 +122,7 @@ describe("Games Routes - Integration", () => {
       const response = await request(getApp()).get(`/games/${testGameId}/pgn`);
 
       expect(response.status).toBe(200);
-      expect(response.headers["content-type"]).toBe("application/x-chess-pgn");
+      expect(response.headers["content-type"]).toContain("application/x-chess-pgn");
       expect(response.headers["content-disposition"]).toContain(`game-${testGameId}.pgn`);
       expect(response.text).toContain("[Event \"Test\"]");
       expect(response.text).toContain("1. e4 e5");

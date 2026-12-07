@@ -15,6 +15,7 @@ const logger = createLogger({ level: "info" });
 
 export interface PubSubDeps {
   redis: Redis;
+  redisUrl: string;
   instanceId: string;
 }
 
@@ -73,7 +74,12 @@ export class PubSub {
 
     // Create separate connections for pub/sub (ioredis requirement)
     this.publisher = this.redis;
-    this.subscriber = new Redis(this.redis.options);
+    this.subscriber = new Redis(deps.redisUrl, {
+      ...this.redis.options,
+      lazyConnect: true,
+      maxRetriesPerRequest: 1,
+      enableOfflineQueue: false,
+    });
 
     this.setupSubscriber();
   }

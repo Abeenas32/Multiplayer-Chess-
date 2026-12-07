@@ -180,8 +180,9 @@ export class GameOwnership {
   /**
    * Scan for orphaned games (games with expired ownership locks) and attempt to claim them.
    * Returns list of game IDs that were successfully claimed.
+   * @param onRecovered Optional callback to re-subscribe to pub/sub channels for recovered games
    */
-  async recoverOrphaned(): Promise<string[]> {
+  async recoverOrphaned(onRecovered?: (gameId: string) => Promise<void>): Promise<string[]> {
     const recovered: string[] = [];
     const pattern = "game:owner:*";
 
@@ -207,6 +208,11 @@ export class GameOwnership {
               recovered.push(gameId);
               this.startRenewal(gameId);
               logger.info({ gameId, instanceId: this.instanceId }, "Recovered orphaned game");
+
+              // Re-subscribe to pub/sub channels
+              if (onRecovered) {
+                await onRecovered(gameId);
+              }
             }
           }
         }

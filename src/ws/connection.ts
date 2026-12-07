@@ -8,41 +8,19 @@ import type { ClientMessage, ServerMessage, ClientAuthMessage, ClientGameJoinMes
 import { parseClientMessage, serializeServerMessage } from "./protocol.js";
 import { RedisKeys } from "../redis/keys.js";
 import type { Redis } from "ioredis";
+import { getRateLimiter, wsGlobalLimiter, wsActionLimiters } from "../lib/rateLimiter.js";
+import { trackWsRateLimitHit } from "../lib/audit.js";
 
 const logger = createLogger({ level: "info" });
 
 /** Maximum WebSocket message size (16 KB) */
 export const WS_MAX_PAYLOAD = 16 * 1024;
 
-/** Global rate limit: max messages per window */
-const GLOBAL_RATE_LIMIT_MAX = 50;
-/** Global rate limit window in milliseconds */
-const GLOBAL_RATE_LIMIT_WINDOW_MS = 10_000;
-
-/** Per-action rate limits (max requests per window) */
-const ACTION_RATE_LIMITS: Record<string, { max: number; windowMs: number }> = {
-  "queue.join": { max: 5, windowMs: 60_000 },       // 5 queue joins per minute
-  "queue.leave": { max: 10, windowMs: 60_000 },     // 10 queue leaves per minute
-  "game.join": { max: 10, windowMs: 60_000 },       // 10 game joins per minute
-  "game.move": { max: 60, windowMs: 60_000 },       // 60 moves per minute (1/sec avg)
-  "game.resign": { max: 5, windowMs: 60_000 },      // 5 resigns per minute
-  "game.draw.offer": { max: 10, windowMs: 60_000 }, // 10 draw offers per minute
-  "game.draw.accept": { max: 10, windowMs: 60_000 },
-  "game.draw.decline": { max: 10, windowMs: 60_000 },
-  "ping": { max: 30, windowMs: 60_000 },            // 30 pings per minute
-};
-
 /** Backpressure threshold: drop connection if bufferedAmount exceeds this */
 const BACKPRESSURE_THRESHOLD = 1024 * 1024; // 1 MB
 
 /** Callback type for forwarding client messages to handlers */
 type ClientMessageHandler = (message: ClientMessage) => Promise<void>;
-
-/** Per-action token bucket state */
-interface ActionRateLimitState {
-  tokens: number;
-  lastRefill: number;
-}
 
 export interface ConnectionDeps {
   redis: Redis;
@@ -57,17 +35,12 @@ export class Connection {
   private readonly deps: ConnectionDeps;
   private authenticated = false;
   private currentGameId: string | null = null;
-  private globalRateLimitTokens: number;
-  private globalRateLimitLastRefill: number;
-  private readonly actionRateLimits: Map<string, ActionRateLimitState> = new Map();
   private readonly heartbeatTimer: NodeJS.Timeout;
   private closed = false;
 
   constructor(socket: WebSocket, deps: ConnectionDeps) {
     this.socket = socket;
     this.deps = deps;
-    this.globalRateLimitTokens = GLOBAL_RATE_LIMIT_MAX;
-    this.globalRateLimitLastRefill = Date.now();
 
     // Configure socket
     this.socket.binaryType = "arraybuffer";
@@ -88,9 +61,14 @@ export class Connection {
   private async onMessage(rawData: Buffer | ArrayBuffer | Buffer[]): Promise<void> {
     if (this.closed) return;
 
+    const rateLimiter = getRateLimiter();
+    const userId = this.deps.userId;
+
     // Check global rate limit
-    if (!this.consumeGlobalRateLimit()) {
-      logger.warn({ userId: this.deps.userId }, "Global rate limit exceeded, closing connection");
+    const globalResult = await rateLimiter.consume(`user:${userId}`, wsGlobalLimiter);
+    if (!globalResult.allowed) {
+      logger.warn({ userId }, "Global rate limit exceeded, closing connection");
+      trackWsRateLimitHit(userId);
       this.close(1009, "rate_limit_exceeded");
       return;
     }
@@ -103,23 +81,28 @@ export class Connection {
         : Buffer.from(rawData as ArrayBuffer).toString("utf8");
       message = parseClientMessage(JSON.parse(text));
     } catch (error) {
-      logger.warn({ userId: this.deps.userId, err: error }, "Invalid message format");
+      logger.warn({ userId, err: error }, "Invalid message format");
       this.sendError("malformed_message", "Invalid message format");
       return;
     }
 
     // Check backpressure before processing
     if (this.socket.bufferedAmount > BACKPRESSURE_THRESHOLD) {
-      logger.warn({ userId: this.deps.userId, buffered: this.socket.bufferedAmount }, "Backpressure threshold exceeded");
+      logger.warn({ userId, buffered: this.socket.bufferedAmount }, "Backpressure threshold exceeded");
       this.close(1009, "backpressure");
       return;
     }
 
     // Check per-action rate limit
-    if (!this.consumeActionRateLimit(message.type)) {
-      logger.warn({ userId: this.deps.userId, action: message.type }, "Action rate limit exceeded");
-      this.sendError("rate_limit_exceeded", `Too many ${message.type} requests`);
-      return;
+    const actionConfig = wsActionLimiters[message.type];
+    if (actionConfig) {
+      const actionResult = await rateLimiter.consume(`user:${userId}:action:${message.type}`, actionConfig);
+      if (!actionResult.allowed) {
+        logger.warn({ userId, action: message.type }, "Action rate limit exceeded");
+        trackWsRateLimitHit(userId);
+        this.sendError("rate_limit_exceeded", `Too many ${message.type} requests`);
+        return;
+      }
     }
 
     // Route to handler
@@ -265,57 +248,6 @@ export class Connection {
     if (!this.closed) {
       this.close(1011, "internal_error");
     }
-  }
-
-  /** Global token bucket rate limiter */
-  private consumeGlobalRateLimit(): boolean {
-    const now = Date.now();
-    const elapsed = now - this.globalRateLimitLastRefill;
-
-    // Refill tokens based on elapsed time
-    if (elapsed >= GLOBAL_RATE_LIMIT_WINDOW_MS) {
-      this.globalRateLimitTokens = GLOBAL_RATE_LIMIT_MAX;
-      this.globalRateLimitLastRefill = now;
-    }
-
-    if (this.globalRateLimitTokens <= 0) {
-      return false;
-    }
-
-    this.globalRateLimitTokens -= 1;
-    return true;
-  }
-
-  /** Per-action token bucket rate limiter */
-  private consumeActionRateLimit(actionType: string): boolean {
-    const limitConfig = ACTION_RATE_LIMITS[actionType];
-    if (!limitConfig) {
-      // No specific limit configured for this action - allow
-      return true;
-    }
-
-    const now = Date.now();
-    let state = this.actionRateLimits.get(actionType);
-
-    if (!state) {
-      state = { tokens: limitConfig.max, lastRefill: now };
-      this.actionRateLimits.set(actionType, state);
-    }
-
-    const elapsed = now - state.lastRefill;
-
-    // Refill tokens based on elapsed time
-    if (elapsed >= limitConfig.windowMs) {
-      state.tokens = limitConfig.max;
-      state.lastRefill = now;
-    }
-
-    if (state.tokens <= 0) {
-      return false;
-    }
-
-    state.tokens -= 1;
-    return true;
   }
 
   /** Get current game ID */
