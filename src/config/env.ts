@@ -12,6 +12,7 @@ const envSchema = z.strictObject({
   JWT_PRIVATE_KEY: z.string().min(1),
   JWT_PUBLIC_KEY: z.string().min(1),
   ALLOWED_ORIGINS: z.string().optional(),
+  INSTANCE_ID: z.string().optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -32,6 +33,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     JWT_PRIVATE_KEY: source.JWT_PRIVATE_KEY,
     JWT_PUBLIC_KEY: source.JWT_PUBLIC_KEY,
     ALLOWED_ORIGINS: source.ALLOWED_ORIGINS,
+    INSTANCE_ID: source.INSTANCE_ID,
   };
 
   const parsed = envSchema.safeParse(candidate);

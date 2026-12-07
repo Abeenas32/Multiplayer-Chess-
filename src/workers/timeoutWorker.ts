@@ -2,12 +2,14 @@
  * Timeout Worker - Single shared 250ms poller for game clock timeouts.
  * Polls Redis sorted set of flag deadlines, delegates to GameActor for timeout handling.
  * No per-game timers - authoritative server-side time management.
+ * Only processes timeouts for games owned by this instance (horizontal scaling).
  */
 import { Redis } from "ioredis";
 import { createLogger } from "../lib/logger.js";
 import { RedisKeys } from "../redis/keys.js";
 import { getGameActor } from "../services/gameActor.js";
 import { getGameService } from "../services/gameService.js";
+import { getGameOwnership } from "../services/gameOwnership.js";
 
 const logger = createLogger({ level: "info" });
 
@@ -16,6 +18,7 @@ const BATCH_SIZE = 100;
 
 export class TimeoutWorker {
   private readonly redis: Redis;
+  private readonly ownership = getGameOwnership();
   private intervalId: NodeJS.Timeout | null = null;
   private running = false;
 
@@ -47,7 +50,7 @@ export class TimeoutWorker {
     logger.info("Timeout worker stopped");
   }
 
-  /** Poll for expired timeouts and process them */
+  /** Poll for expired timeouts and process them (only for owned games) */
   private async poll(): Promise<void> {
     if (!this.running) return;
 
@@ -69,6 +72,15 @@ export class TimeoutWorker {
       logger.debug({ count: expiredGameIds.length }, "Processing timeouts");
 
       for (const gameId of expiredGameIds) {
+        // Check if we own this game before processing
+        const isOwner = await this.ownership.isOwner(gameId);
+
+        if (!isOwner) {
+          // Not our game - re-add to sorted set with small delay for owner to process
+          await this.redis.zadd(RedisKeys.timeouts(), (nowMs + 1000).toString(), gameId);
+          continue;
+        }
+
         // Remove from sorted set first to avoid reprocessing
         await this.redis.zrem(RedisKeys.timeouts(), gameId);
 

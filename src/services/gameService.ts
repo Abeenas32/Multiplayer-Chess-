@@ -1,10 +1,13 @@
 /**
  * Game Service - Business logic for game lifecycle and move handling.
  * Orchestrates Game domain, Clock domain, Redis persistence, and GameActor sequencing.
+ * Supports horizontal scaling via game ownership and pub/sub.
  */
 import { Game } from "../domain/game.js";
 import { Clock } from "../domain/clock.js";
 import { getRatingService } from "./ratingService.js";
+import { getGameOwnership } from "./gameOwnership.js";
+import { getPubSub } from "../redis/pubsub.js";
 import type { GameSnapshot, AppliedMove, MoveCommand, ResignSuccess, DrawOfferSuccess, DrawAcceptSuccess, DrawDeclineSuccess, TimeControl, Player } from "../domain/types.js";
 import type { GameResult } from "../domain/result.js";
 import { createLogger } from "../lib/logger.js";
@@ -26,6 +29,8 @@ export class GameService {
   private readonly deps: GameServiceDeps;
   private readonly actor = getGameActor();
   private readonly registry = getGameRegistry();
+  private readonly ownership = getGameOwnership();
+  private readonly pubsub = getPubSub();
   private readonly gameClocks = new Map<string, Clock>();
 
   constructor(deps: GameServiceDeps) {
@@ -39,6 +44,15 @@ export class GameService {
     black: Player,
     timeControl: TimeControl,
   ): Promise<GameSnapshot> {
+    // Claim ownership before creating game
+    const owned = await this.ownership.claim(gameId);
+    if (!owned) {
+      throw new Error(`Could not claim ownership for game ${gameId}`);
+    }
+
+    // Start ownership renewal
+    this.ownership.startRenewal(gameId);
+
     const game = Game.create({
       id: gameId,
       white,
@@ -63,6 +77,10 @@ export class GameService {
 
     // Save initial state to Redis
     await this.registry.save(game);
+
+    // Subscribe to game events and commands
+    await this.pubsub.subscribeToGameEvents(gameId);
+    await this.pubsub.subscribeToCommands(gameId);
 
     // Track players in Redis for presence
     await this.deps.redis.sadd(RedisKeys.gamePlayers(gameId), white.id, black.id);
@@ -118,6 +136,61 @@ export class GameService {
 
   /** Handle a move command */
   async handleMove(userId: string, gameId: string, move: string, ply: number): Promise<AppliedMove | null> {
+    // Use routeCommand for cross-instance routing
+    return this.actor.routeCommand<AppliedMove | null>(gameId, {
+      type: "move",
+      userId,
+      payload: { move, ply },
+    });
+  }
+
+  /** Handle resignation */
+  async handleResign(userId: string, gameId: string): Promise<ResignSuccess | null> {
+    return this.actor.routeCommand<ResignSuccess | null>(gameId, {
+      type: "resign",
+      userId,
+      payload: {},
+    });
+  }
+
+  /** Handle draw offer */
+  async handleDrawOffer(userId: string, gameId: string): Promise<DrawOfferSuccess | null> {
+    return this.actor.routeCommand<DrawOfferSuccess | null>(gameId, {
+      type: "draw.offer",
+      userId,
+      payload: {},
+    });
+  }
+
+  /** Handle draw acceptance */
+  async handleDrawAccept(userId: string, gameId: string): Promise<DrawAcceptSuccess | null> {
+    return this.actor.routeCommand<DrawAcceptSuccess | null>(gameId, {
+      type: "draw.accept",
+      userId,
+      payload: {},
+    });
+  }
+
+  /** Handle draw decline */
+  async handleDrawDecline(userId: string, gameId: string): Promise<DrawDeclineSuccess | null> {
+    return this.actor.routeCommand<DrawDeclineSuccess | null>(gameId, {
+      type: "draw.decline",
+      userId,
+      payload: {},
+    });
+  }
+
+  /** Handle game join command (for routed commands) */
+  async handleJoinCommand(userId: string, gameId: string): Promise<void> {
+    return this.actor.routeCommand<void>(gameId, {
+      type: "join",
+      userId,
+      payload: {},
+    });
+  }
+
+  /** Execute move locally (called by owner instance) */
+  async executeMove(gameId: string, userId: string, move: string, ply: number): Promise<AppliedMove | null> {
     return this.actor.enqueue(gameId, async () => {
       const game = await this.registry.getOrThrow(gameId);
       const command: MoveCommand = { userId, move, ply };
@@ -125,7 +198,7 @@ export class GameService {
 
       if (!result.ok) {
         logger.debug({ userId, gameId, move, ply, code: result.code }, "Move rejected");
-        return null; // Caller will send error
+        return null;
       }
 
       // Switch turn on clock
@@ -156,8 +229,8 @@ export class GameService {
     });
   }
 
-  /** Handle resignation */
-  async handleResign(userId: string, gameId: string): Promise<ResignSuccess | null> {
+  /** Execute resignation locally */
+  async executeResign(gameId: string, userId: string): Promise<ResignSuccess | null> {
     return this.actor.enqueue(gameId, async () => {
       const game = await this.registry.getOrThrow(gameId);
       const result = game.resign(userId);
@@ -173,8 +246,8 @@ export class GameService {
     });
   }
 
-  /** Handle draw offer */
-  async handleDrawOffer(userId: string, gameId: string): Promise<DrawOfferSuccess | null> {
+  /** Execute draw offer locally */
+  async executeDrawOffer(gameId: string, userId: string): Promise<DrawOfferSuccess | null> {
     return this.actor.enqueue(gameId, async () => {
       const game = await this.registry.getOrThrow(gameId);
       const result = game.offerDraw(userId);
@@ -198,8 +271,8 @@ export class GameService {
     });
   }
 
-  /** Handle draw acceptance */
-  async handleDrawAccept(userId: string, gameId: string): Promise<DrawAcceptSuccess | null> {
+  /** Execute draw acceptance locally */
+  async executeDrawAccept(gameId: string, userId: string): Promise<DrawAcceptSuccess | null> {
     return this.actor.enqueue(gameId, async () => {
       const game = await this.registry.getOrThrow(gameId);
       const result = game.acceptDraw(userId);
@@ -215,8 +288,8 @@ export class GameService {
     });
   }
 
-  /** Handle draw decline */
-  async handleDrawDecline(userId: string, gameId: string): Promise<DrawDeclineSuccess | null> {
+  /** Execute draw decline locally */
+  async executeDrawDecline(gameId: string, userId: string): Promise<DrawDeclineSuccess | null> {
     return this.actor.enqueue(gameId, async () => {
       const game = await this.registry.getOrThrow(gameId);
       const result = game.declineDraw(userId);
@@ -231,8 +304,22 @@ export class GameService {
     });
   }
 
+  /** Execute game join locally */
+  async executeJoin(gameId: string, userId: string): Promise<void> {
+    // Join doesn't mutate state, just verifies access
+    await this.registry.getOrThrow(gameId);
+    logger.debug({ userId, gameId }, "Join command executed");
+  }
+
   /** Handle timeout - called by TimeoutWorker via GameActor */
   async handleTimeout(gameId: string): Promise<void> {
+    // Verify we own this game before processing timeout
+    const isOwner = await this.ownership.isOwner(gameId);
+    if (!isOwner) {
+      logger.debug({ gameId }, "Timeout triggered but not owner, skipping");
+      return;
+    }
+
     // Verify game exists
     await this.registry.getOrThrow(gameId);
     const clock = this.gameClocks.get(gameId);
@@ -269,6 +356,13 @@ export class GameService {
 
   /** Handle abandonment - called by AbandonmentWorker via GameActor */
   async handleAbandonment(gameId: string, userId: string): Promise<void> {
+    // Verify we own this game
+    const isOwner = await this.ownership.isOwner(gameId);
+    if (!isOwner) {
+      logger.debug({ gameId }, "Abandonment triggered but not owner, skipping");
+      return;
+    }
+
     const game = await this.registry.getOrThrow(gameId);
     const snapshot = game.toSnapshot();
 
@@ -354,19 +448,27 @@ export class GameService {
     await this.broadcastToGame(gameId, message);
   }
 
-  /** Broadcast a message to all connections in a game */
+  /** Broadcast a message to all connections in a game via pub/sub */
   private async broadcastToGame(gameId: string, message: object): Promise<void> {
-    // Get player IDs from Redis
-    const playerIds = await this.deps.redis.smembers(RedisKeys.gamePlayers(gameId));
-    for (const _userId of playerIds) {
-      // TODO: Use connection registry to send directly
-      // For now, publish to Redis pub/sub for cross-instance delivery
-      await this.deps.redis.publish(RedisKeys.gameEvents(gameId), JSON.stringify(message));
-    }
+    await this.pubsub.publishGameEvent(gameId, {
+      type: message["type" as keyof object] as "game.move" | "game.end" | "game.draw.offered" | "game.state" | "opponent.status",
+      gameId,
+      payload: message,
+    });
   }
 
   /** Clean up game resources */
   private async cleanupGame(gameId: string): Promise<void> {
+    // Stop ownership renewal
+    this.ownership.stopRenewal(gameId);
+
+    // Release ownership
+    await this.ownership.release(gameId);
+
+    // Unsubscribe from pub/sub
+    await this.pubsub.unsubscribeFromGameEvents(gameId);
+    await this.pubsub.unsubscribeFromCommands(gameId);
+
     this.registry.evict(gameId);
     this.gameClocks.delete(gameId);
     await this.deps.redis.del(RedisKeys.gameState(gameId));
@@ -425,4 +527,17 @@ export const gameService = {
   handleAbandonment: (gameId: string, userId: string) => getGameService().handleAbandonment(gameId, userId),
   saveHotState: (gameId: string) => getGameService().saveHotState(gameId),
   loadHotState: (gameId: string) => getGameService().loadHotState(gameId),
+  // Internal execution methods for routed commands
+  executeMove: (gameId: string, userId: string, move: string, ply: number) =>
+    getGameService().executeMove(gameId, userId, move, ply),
+  executeResign: (gameId: string, userId: string) =>
+    getGameService().executeResign(gameId, userId),
+  executeDrawOffer: (gameId: string, userId: string) =>
+    getGameService().executeDrawOffer(gameId, userId),
+  executeDrawAccept: (gameId: string, userId: string) =>
+    getGameService().executeDrawAccept(gameId, userId),
+  executeDrawDecline: (gameId: string, userId: string) =>
+    getGameService().executeDrawDecline(gameId, userId),
+  executeJoin: (gameId: string, userId: string) =>
+    getGameService().executeJoin(gameId, userId),
 };
