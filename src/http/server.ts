@@ -1,7 +1,6 @@
 import express, { type Express, type Request, type Response, type NextFunction } from "express";
 import helmet from "helmet";
 import cors from "cors";
-import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import { createAuthMiddleware } from "./middleware/authMiddleware.js";
 import { metricsMiddleware } from "./middleware/metricsMiddleware.js";
 import { authRoutes } from "./routes/auth.js";
@@ -13,6 +12,8 @@ import { Redis } from "ioredis";
 import { loadEnv } from "../config/env.js";
 import { createLogger } from "../lib/logger.js";
 import type { Level } from "pino";
+import { getRateLimiter, httpLoginLimiter, httpRegisterLimiter, httpRefreshLimiter, httpGeneralLimiter } from "../lib/rateLimiter.js";
+import { audit } from "../lib/audit.js";
 
 export interface HttpServerDeps {
   redis: Redis;
@@ -68,27 +69,77 @@ export function createHttpApp(deps: HttpServerDeps): Express {
   // Body parsing with size limit
   app.use(express.json({ limit: "1mb" }));
 
-  // Rate limiting for auth endpoints
-  const authLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000, // 15 minutes
-    max: 20, // limit each IP to 20 requests per windowMs
-    message: { error: "too_many_requests", message: "Too many requests, please try again later" },
-    standardHeaders: true,
-    legacyHeaders: false,
-    keyGenerator: (req: Request) => ipKeyGenerator(req.ip ?? "unknown"),
-  });
-
-  const strictAuthLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000, // 15 minutes
-    max: 5, // stricter limit for login/register
-    message: { error: "too_many_requests", message: "Too many authentication attempts, please try again later" },
-    standardHeaders: true,
-    legacyHeaders: false,
-    keyGenerator: (req: Request) => ipKeyGenerator(req.ip ?? "unknown"),
-  });
-
   // Metrics middleware
   app.use(metricsMiddleware);
+
+  // Redis-backed rate limiting for auth endpoints
+  const rateLimiter = getRateLimiter();
+
+  // Login rate limiter
+  app.use("/auth/login", (req: Request, res: Response, next: NextFunction) => {
+    const ip = req.ip ?? "unknown";
+    void rateLimiter.consume(`ip:${ip}`, httpLoginLimiter).then((result) => {
+      if (!result.allowed) {
+        audit.httpRateLimited(ip, "/auth/login");
+        return res.status(429).set("Retry-After", Math.ceil(result.retryAfterMs / 1000).toString()).send({
+          error: "too_many_requests",
+          message: "Too many login attempts, please try again later",
+          retryAfter: result.retryAfterMs,
+        });
+      }
+      res.set("X-RateLimit-Remaining", result.remaining.toString());
+      next();
+    }).catch(next);
+  });
+
+  // Register rate limiter
+  app.use("/auth/register", (req: Request, res: Response, next: NextFunction) => {
+    const ip = req.ip ?? "unknown";
+    void rateLimiter.consume(`ip:${ip}`, httpRegisterLimiter).then((result) => {
+      if (!result.allowed) {
+        audit.httpRateLimited(ip, "/auth/register");
+        return res.status(429).set("Retry-After", Math.ceil(result.retryAfterMs / 1000).toString()).send({
+          error: "too_many_requests",
+          message: "Too many registration attempts, please try again later",
+          retryAfter: result.retryAfterMs,
+        });
+      }
+      res.set("X-RateLimit-Remaining", result.remaining.toString());
+      next();
+    }).catch(next);
+  });
+
+  // Refresh rate limiter
+  app.use("/auth/refresh", (req: Request, res: Response, next: NextFunction) => {
+    const ip = req.ip ?? "unknown";
+    void rateLimiter.consume(`ip:${ip}`, httpRefreshLimiter).then((result) => {
+      if (!result.allowed) {
+        return res.status(429).set("Retry-After", Math.ceil(result.retryAfterMs / 1000).toString()).send({
+          error: "too_many_requests",
+          message: "Too many refresh attempts, please try again later",
+          retryAfter: result.retryAfterMs,
+        });
+      }
+      res.set("X-RateLimit-Remaining", result.remaining.toString());
+      next();
+    }).catch(next);
+  });
+
+  // General auth endpoints rate limiter
+  app.use("/auth", (req: Request, res: Response, next: NextFunction) => {
+    const ip = req.ip ?? "unknown";
+    void rateLimiter.consume(`ip:${ip}`, httpGeneralLimiter).then((result) => {
+      if (!result.allowed) {
+        return res.status(429).set("Retry-After", Math.ceil(result.retryAfterMs / 1000).toString()).send({
+          error: "too_many_requests",
+          message: "Too many requests, please try again later",
+          retryAfter: result.retryAfterMs,
+        });
+      }
+      res.set("X-RateLimit-Remaining", result.remaining.toString());
+      next();
+    }).catch(next);
+  });
 
   // Debug middleware to log all requests
   app.use((req, _res, next) => {
@@ -118,10 +169,7 @@ export function createHttpApp(deps: HttpServerDeps): Express {
   const authService = new AuthService({ redis: deps.redis });
   console.log("[DEBUG] createHttpApp: AuthService created");
 
-  // Register auth routes with rate limiting
-  app.use("/auth/register", strictAuthLimiter);
-  app.use("/auth/login", strictAuthLimiter);
-  app.use("/auth/refresh", authLimiter);
+  // Register auth routes (rate limiting applied in middleware above)
   app.use("/auth", authRoutes(authService));
 
   // Register other routes
