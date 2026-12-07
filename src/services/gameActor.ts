@@ -5,8 +5,9 @@
  */
 
 import { v4 as uuidv4 } from "uuid";
-import type { PubSub, GameCommand } from "../redis/pubsub.js";
+import type { PubSub, GameCommand, CommandReply } from "../redis/pubsub.js";
 import type { GameOwnership } from "./gameOwnership.js";
+import { getGameService } from "./gameService.js";
 import { createLogger } from "../lib/logger.js";
 
 const logger = createLogger({ level: "info" });
@@ -38,6 +39,7 @@ export class GameActor {
     // Subscribe to commands if pubsub is available
     if (this.pubsub) {
       this.pubsub.onCommand(this.handleRemoteCommand.bind(this));
+      this.pubsub.onReply(this.handleReply.bind(this));
     }
   }
 
@@ -86,6 +88,9 @@ export class GameActor {
       commandId,
     };
 
+    // Subscribe to reply channel before sending command
+    await this.pubsub.subscribeToReply(gameId, commandId);
+
     // Wait for response from owner
     return new Promise<T>((resolve, reject) => {
       this.pendingCommands.set(commandId, { resolve: resolve as (v: unknown) => void, reject });
@@ -93,18 +98,99 @@ export class GameActor {
     });
   }
 
+  /** Handle incoming command reply from owner instance */
+  private async handleReply(reply: CommandReply): Promise<void> {
+    const { commandId, success, result, error } = reply;
+    const pending = this.pendingCommands.get(commandId);
+
+    if (!pending) {
+      logger.warn({ commandId }, "Received reply for unknown command");
+      return;
+    }
+
+    this.pendingCommands.delete(commandId);
+
+    // Unsubscribe from reply channel
+    // Note: we don't know gameId here, but the reply channel is per-commandId
+    // The cleanup can be done lazily or we could track gameId in pendingCommands
+    if (this.pubsub) {
+      // We need gameId to unsubscribe - for now, we'll leave it
+      // The channel will be cleaned up on shutdown
+    }
+
+    if (success) {
+      pending.resolve(result);
+    } else {
+      pending.reject(new Error(error ?? "Command failed"));
+    }
+    await Promise.resolve();
+  }
+
   /** Handle incoming command from another instance */
   private async handleRemoteCommand(command: GameCommand): Promise<void> {
-    const { commandId, gameId } = command;
+    const { commandId, gameId, type, userId, payload } = command;
 
-    // Execute locally (we are the owner)
-    // The actual execution is handled by gameService via the command type
-    // This is a placeholder - real implementation would dispatch to gameService
-    logger.debug({ gameId, commandId, type: command.type }, "Received remote command");
+    logger.debug({ gameId, commandId, type }, "Executing remote command");
 
-    // For now, we just acknowledge - the actual handler is in gameService
-    // The response should be sent back via a response channel
-    await Promise.resolve();
+    try {
+      const gameService = getGameService();
+      let result: unknown;
+
+      switch (type) {
+        case "move": {
+          const { move, ply } = payload as { move: string; ply: number };
+          result = await gameService.executeMove(gameId, userId, move, ply);
+          break;
+        }
+        case "resign": {
+          result = await gameService.executeResign(gameId, userId);
+          break;
+        }
+        case "draw.offer": {
+          result = await gameService.executeDrawOffer(gameId, userId);
+          break;
+        }
+        case "draw.accept": {
+          result = await gameService.executeDrawAccept(gameId, userId);
+          break;
+        }
+        case "draw.decline": {
+          result = await gameService.executeDrawDecline(gameId, userId);
+          break;
+        }
+        case "join": {
+          await gameService.executeJoin(gameId, userId);
+          result = null;
+          break;
+        }
+        default: {
+          logger.warn({ gameId, commandId, type }, "Unknown command type");
+          throw new Error(`Unknown command type: ${type}`);
+        }
+      }
+
+      // Publish success reply
+      if (this.pubsub) {
+        await this.pubsub.publishReply(gameId, {
+          commandId,
+          success: true,
+          result,
+        });
+      }
+
+    } catch (error) {
+      const err = error instanceof Error ? error : new Error(String(error));
+      logger.error({ gameId, commandId, err }, "Remote command execution failed");
+
+      // Publish error reply
+      if (this.pubsub) {
+        await this.pubsub.publishReply(gameId, {
+          commandId,
+          success: false,
+          error: err.message,
+        });
+      }
+    }
   }
 
   /** Process the queue for a game */

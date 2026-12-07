@@ -2,9 +2,10 @@
  * Redis Pub/Sub for cross-instance game command routing and event broadcasting.
  *
  * Channels:
- * - game:cmd:{gameId}     → Commands routed to owner instance (single consumer)
- * - game:events:{gameId}  → Game events broadcast to ALL instances (for WS delivery)
- * - game:control          → Control messages (recovery, shutdown notifications)
+ * - game:cmd:{gameId}           → Commands routed to owner instance (single consumer)
+ * - game:events:{gameId}        → Game events broadcast to ALL instances (for WS delivery)
+ * - game:control                → Control messages (recovery, shutdown notifications)
+ * - game:cmd:{gameId}:reply:{commandId} → Command responses (single consumer, ephemeral)
  */
 import { Redis } from "ioredis";
 import { createLogger } from "../lib/logger.js";
@@ -37,9 +38,17 @@ export interface ControlMessage {
   gameIds?: string[];
 }
 
+export interface CommandReply {
+  commandId: string;
+  success: boolean;
+  result?: unknown;
+  error?: string;
+}
+
 type GameEventHandler = (gameId: string, event: GameEvent) => Promise<void>;
 type CommandHandler = (command: GameCommand) => Promise<void>;
 type ControlHandler = (msg: ControlMessage) => Promise<void>;
+type ReplyHandler = (reply: CommandReply) => Promise<void>;
 
 export class PubSub {
   private readonly redis: Redis;
@@ -50,9 +59,11 @@ export class PubSub {
   private readonly eventHandlers: GameEventHandler[] = [];
   private readonly commandHandlers: CommandHandler[] = [];
   private readonly controlHandlers: ControlHandler[] = [];
+  private readonly replyHandlers: ReplyHandler[] = [];
 
   private subscribedGameEvents = new Set<string>();
   private subscribedGameCommands = new Set<string>();
+  private subscribedReplies = new Set<string>();
   private controlSubscribed = false;
   private shuttingDown = false;
 
@@ -85,6 +96,9 @@ export class PubSub {
       for (const gameId of this.subscribedGameCommands) {
         void this.subscriber.subscribe(RedisKeys.gameCmd(gameId));
       }
+      for (const replyChannel of this.subscribedReplies) {
+        void this.subscriber.subscribe(replyChannel);
+      }
       if (this.controlSubscribed) {
         void this.subscriber.subscribe(RedisKeys.gameControl());
       }
@@ -107,7 +121,7 @@ export class PubSub {
       }
 
       // Game commands channel: game:cmd:{gameId}
-      if (channel.startsWith("game:cmd:")) {
+      if (channel.startsWith("game:cmd:") && !channel.includes(":reply:")) {
         const gameId = channel.replace("game:cmd:", "");
         for (const handler of this.commandHandlers) {
           handler(message as unknown as GameCommand).catch((err) => {
@@ -122,6 +136,16 @@ export class PubSub {
         for (const handler of this.controlHandlers) {
           handler(message as unknown as ControlMessage).catch((err) => {
             logger.error({ err }, "Control message handler error");
+          });
+        }
+        return;
+      }
+
+      // Command reply channel: game:cmd:{gameId}:reply:{commandId}
+      if (channel.startsWith("game:cmd:") && channel.includes(":reply:")) {
+        for (const handler of this.replyHandlers) {
+          handler(message as unknown as CommandReply).catch((err) => {
+            logger.error({ err }, "Command reply handler error");
           });
         }
         return;
@@ -189,6 +213,37 @@ export class PubSub {
     this.commandHandlers.push(handler);
   }
 
+  // ============ Command Replies (requester instance) ============
+
+  /** Subscribe to command replies for a specific game and command */
+  async subscribeToReply(gameId: string, commandId: string): Promise<void> {
+    const channel = RedisKeys.gameCmdReply(gameId, commandId);
+    if (this.subscribedReplies.has(channel)) return;
+    await this.subscriber.subscribe(channel);
+    this.subscribedReplies.add(channel);
+    logger.debug({ gameId, commandId, instanceId: this.instanceId }, "Subscribed to command reply");
+  }
+
+  /** Unsubscribe from command replies */
+  async unsubscribeFromReply(gameId: string, commandId: string): Promise<void> {
+    const channel = RedisKeys.gameCmdReply(gameId, commandId);
+    if (!this.subscribedReplies.has(channel)) return;
+    await this.subscriber.unsubscribe(channel);
+    this.subscribedReplies.delete(channel);
+    logger.debug({ gameId, commandId, instanceId: this.instanceId }, "Unsubscribed from command reply");
+  }
+
+  /** Publish a command reply to the requester instance */
+  async publishReply(gameId: string, reply: CommandReply): Promise<void> {
+    const channel = RedisKeys.gameCmdReply(gameId, reply.commandId);
+    await this.publisher.publish(channel, JSON.stringify(reply));
+  }
+
+  /** Register handler for incoming command replies */
+  onReply(handler: ReplyHandler): void {
+    this.replyHandlers.push(handler);
+  }
+
   // ============ Control Channel ============
 
   /** Subscribe to control channel */
@@ -241,6 +296,9 @@ export class PubSub {
     }
     for (const gameId of this.subscribedGameCommands) {
       await this.subscriber.unsubscribe(RedisKeys.gameCmd(gameId)).catch(() => {});
+    }
+    for (const channel of this.subscribedReplies) {
+      await this.subscriber.unsubscribe(channel).catch(() => {});
     }
     if (this.controlSubscribed) {
       await this.subscriber.unsubscribe(RedisKeys.gameControl()).catch(() => {});
