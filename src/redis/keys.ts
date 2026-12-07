@@ -19,6 +19,9 @@ export const RedisKeys = {
   /** game:control - Pub/Sub channel for control messages (recovery, shutdown) */
   gameControl: () => "game:control",
 
+  /** game:cmd:{gameId}:reply:{commandId} - Pub/Sub channel for command responses */
+  gameCmdReply: (gameId: string, commandId: string) => `game:cmd:${gameId}:reply:${commandId}`,
+
   /** timeouts - Sorted set: member = gameId, score = flagDeadlineMs */
   timeouts: () => "timeouts",
 
