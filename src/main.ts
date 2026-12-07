@@ -17,6 +17,9 @@ import { createTimeoutWorker } from "./workers/timeoutWorker.js";
 import { createMatchmakerWorker } from "./workers/matchmakerWorker.js";
 import { createPresenceService } from "./services/presenceService.js";
 import { createAbandonmentWorker } from "./workers/abandonmentWorker.js";
+import { createGameOwnership } from "./services/gameOwnership.js";
+import { createPubSub } from "./redis/pubsub.js";
+import type { ServerMessage } from "./ws/protocol.js";
 import { handleAuth } from "./ws/handlers/auth.js";
 import { handleQueueJoin } from "./ws/handlers/queueJoin.js";
 import { handleQueueLeave } from "./ws/handlers/queueLeave.js";
@@ -117,6 +120,10 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
     throw new Error(`Redis unavailable: ${error instanceof Error ? error.message : String(error)}`);
   }
 
+  // Get instance ID for horizontal scaling
+  const instanceId = env.INSTANCE_ID ?? `standalone-${process.pid}`;
+  logger.info({ instanceId }, "Starting server instance");
+
   logger.info("Creating HTTP server with auth routes");
   const app = createHttpApp({ redis });
   logger.info("HTTP server created");
@@ -131,8 +138,10 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
   });
 
   // Initialize services (singletons)
-  const gameActor = createGameActor();
   const gameRegistry = createGameRegistry({ redis });
+  const gameOwnership = createGameOwnership({ redis, instanceId });
+  const pubsub = createPubSub({ redis, instanceId });
+  const gameActor = createGameActor({ ownership: gameOwnership, pubsub });
   createGameService({ redis });
   createMatchmakingService({ redis });
   createPresenceService(redis); // Presence service for reconnection/abandonment
@@ -140,6 +149,44 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
   createMatchmakerWorker().start(); // Start matchmaker worker for pairing
   createAbandonmentWorker(redis).start(); // Start abandonment worker
   const connectionRegistry = new ConnectionRegistry();
+
+  // Subscribe to game events from pub/sub and forward to gateway for WS delivery
+  pubsub.onGameEvent(async (_gameId, event) => {
+    // event.payload is the full ServerMessage - only game messages have gameId
+    const message = event.payload as ServerMessage & { gameId?: string };
+    if (message.gameId) {
+      gateway.broadcastToGame(message.gameId, message);
+    }
+    await Promise.resolve();
+  });
+
+  // Handle control messages (instance shutdown, recovery)
+  pubsub.onControl(async (msg) => {
+    if (msg.type === "instance.shutdown") {
+      logger.info({ instanceId: msg.instanceId, gameIds: msg.gameIds }, "Instance shutdown notification received");
+      // The games owned by the shutting down instance will be recovered via ownership TTL expiry
+      // Optionally trigger immediate recovery for those games
+      if (msg.gameIds && msg.gameIds.length > 0) {
+        for (const _gameId of msg.gameIds) {
+          // Re-add to timeout queue if needed
+          // Game will be claimed by another instance on next timeout poll
+        }
+      }
+    } else if (msg.type === "ownership.recover") {
+      logger.info({ instanceId: msg.instanceId }, "Ownership recovery requested");
+      // Trigger recovery scan
+      await gameOwnership.recoverOrphaned();
+    }
+  });
+
+  // Subscribe to control channel
+  await pubsub.subscribeToControl();
+
+  // Recover any orphaned games on startup
+  const recovered = await gameOwnership.recoverOrphaned();
+  if (recovered.length > 0) {
+    logger.info({ recovered, count: recovered.length }, "Recovered orphaned games on startup");
+  }
 
   // Create WebSocket gateway with inline message dispatch
   const gateway = createGateway(httpServer, {
@@ -212,6 +259,15 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
     }, SHUTDOWN_TIMEOUT_MS);
     timer.unref();
 
+    // Notify other instances we're shutting down
+    const { getGameOwnership } = await import("./services/gameOwnership.js");
+    const { getPubSub } = await import("./redis/pubsub.js");
+    const ownership = getGameOwnership();
+    const pubsubInstance = getPubSub();
+
+    const ownedGames = await ownership.getOwnedGames();
+    await pubsubInstance.notifyShutdown(ownedGames);
+
     // Stop timeout worker
     const { getTimeoutWorker } = await import("./workers/timeoutWorker.js");
     getTimeoutWorker().stop();
@@ -233,6 +289,12 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
     // Clear game registry
     gameRegistry.clear();
 
+    // Shutdown pub/sub
+    await pubsubInstance.shutdown();
+
+    // Shutdown game ownership (releases all owned games)
+    await ownership.shutdown();
+
     await new Promise<void>((resolve, reject) => {
       httpServer.close((error) => {
         if (error) reject(error);
@@ -246,7 +308,7 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
     logger.info("shutdown complete");
   }
 
-  logger.info({ host: env.HOST, port: env.PORT }, "listening");
+  logger.info({ host: env.HOST, port: env.PORT, instanceId }, "listening");
   return { app, httpServer, gateway, shutdown };
 }
 
@@ -291,7 +353,7 @@ export async function boot(): Promise<void> {
   const onSignal = (signal: NodeJS.Signals): void => {
     void server.shutdown(signal).then(
       () => {
-        logger.info("Server shutting down suffessfully");
+        logger.info("Server shutting down successfully");
         process.exit(0);
       },
       (error: unknown) => {

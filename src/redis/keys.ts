@@ -16,6 +16,9 @@ export const RedisKeys = {
   /** game:events:{gameId} - Pub/Sub channel for broadcasting game events to all instances */
   gameEvents: (gameId: string) => `game:events:${gameId}`,
 
+  /** game:control - Pub/Sub channel for control messages (recovery, shutdown) */
+  gameControl: () => "game:control",
+
   /** timeouts - Sorted set: member = gameId, score = flagDeadlineMs */
   timeouts: () => "timeouts",
 
