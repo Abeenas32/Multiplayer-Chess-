@@ -154,7 +154,7 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
   // Initialize services (singletons)
   const gameRegistry = createGameRegistry({ redis });
   const gameOwnership = createGameOwnership({ redis, instanceId });
-  const pubsub = createPubSub({ redis, instanceId });
+  const pubsub = createPubSub({ redis, redisUrl: env.REDIS_URL, instanceId });
   const gameActor = createGameActor({ ownership: gameOwnership, pubsub });
   createGameService({ redis });
   createMatchmakingService({ redis });
@@ -188,8 +188,12 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
       }
     } else if (msg.type === "ownership.recover") {
       logger.info({ instanceId: msg.instanceId }, "Ownership recovery requested");
-      // Trigger recovery scan
-      await gameOwnership.recoverOrphaned();
+      // Trigger recovery scan with re-subscription
+      await gameOwnership.recoverOrphaned(async (gameId) => {
+        await pubsub.subscribeToGameEvents(gameId);
+        await pubsub.subscribeToCommands(gameId);
+        logger.info({ gameId }, "Re-subscribed to pub/sub for recovered game");
+      });
     }
   });
 
@@ -197,7 +201,11 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
   await pubsub.subscribeToControl();
 
   // Recover any orphaned games on startup
-  const recovered = await gameOwnership.recoverOrphaned();
+  const recovered = await gameOwnership.recoverOrphaned(async (gameId) => {
+    await pubsub.subscribeToGameEvents(gameId);
+    await pubsub.subscribeToCommands(gameId);
+    logger.info({ gameId }, "Re-subscribed to pub/sub for recovered game");
+  });
   if (recovered.length > 0) {
     logger.info({ recovered, count: recovered.length }, "Recovered orphaned games on startup");
   }

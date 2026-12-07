@@ -1,20 +1,20 @@
 import { beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
 import { Pool } from "pg";
-import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
+import { type NodePgDatabase } from "drizzle-orm/node-postgres";
 import * as schema from "../../src/db/schema.js";
 import { createHttpApp } from "../../src/http/server.js";
+import { createDb, getDb as getSrcDb } from "../../src/db/client.js";
 import { Redis } from "ioredis";
 
 const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL ?? "postgres://chess:chess@localhost:5432/chess_test";
 const TEST_REDIS_URL = process.env.TEST_REDIS_URL ?? "redis://localhost:6379";
 
 let pool: Pool;
-let db: NodePgDatabase<typeof schema>;
 let redis: Redis;
 let app: ReturnType<typeof createHttpApp>;
 
 export function getTestDb(): NodePgDatabase<typeof schema> {
-  return db;
+  return getSrcDb();
 }
 
 export function getTestRedis(): Redis {
@@ -27,7 +27,6 @@ export function getTestApp(): ReturnType<typeof createHttpApp> {
 
 export async function setupTestDatabase(): Promise<void> {
   pool = new Pool({ connectionString: TEST_DATABASE_URL, max: 5 });
-  db = drizzle(pool, { schema });
 
   // Run migrations - create ENUM types (check if they exist first to avoid conflicts)
   const types = [
@@ -161,6 +160,7 @@ beforeAll(async () => {
   process.env.ALLOWED_ORIGINS = "*";
 
   await setupTestDatabase();
+  createDb(TEST_DATABASE_URL); // Initialize drizzle for src/db/client.ts
   await createTestApp();
 }, 30000);
 

@@ -30,7 +30,7 @@ export class GameActor {
   private readonly processing = new Set<string>();
   private readonly ownership?: GameOwnership;
   private readonly pubsub?: PubSub;
-  private readonly pendingCommands = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+  private readonly pendingCommands = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; gameId: string; timeout: NodeJS.Timeout }>();
 
   constructor(deps: GameActorDeps = {}) {
     this.ownership = deps.ownership;
@@ -91,9 +91,23 @@ export class GameActor {
     // Subscribe to reply channel before sending command
     await this.pubsub.subscribeToReply(gameId, commandId);
 
-    // Wait for response from owner
+    // Wait for response from owner with timeout
     return new Promise<T>((resolve, reject) => {
-      this.pendingCommands.set(commandId, { resolve: resolve as (v: unknown) => void, reject });
+      const timeout = setTimeout(() => {
+        this.pendingCommands.delete(commandId);
+        if (this.pubsub) {
+          void this.pubsub.unsubscribeFromReply(gameId, commandId);
+        }
+        reject(new Error("Command timeout - owner did not respond"));
+      }, 5000); // 5 second timeout
+      timeout.unref();
+
+      this.pendingCommands.set(commandId, {
+        resolve: resolve as (v: unknown) => void,
+        reject,
+        gameId,
+        timeout
+      });
       void this.pubsub!.publishCommand(gameId, fullCommand);
     });
   }
@@ -109,13 +123,11 @@ export class GameActor {
     }
 
     this.pendingCommands.delete(commandId);
+    clearTimeout(pending.timeout);
 
     // Unsubscribe from reply channel
-    // Note: we don't know gameId here, but the reply channel is per-commandId
-    // The cleanup can be done lazily or we could track gameId in pendingCommands
     if (this.pubsub) {
-      // We need gameId to unsubscribe - for now, we'll leave it
-      // The channel will be cleaned up on shutdown
+      await this.pubsub.unsubscribeFromReply(pending.gameId, commandId);
     }
 
     if (success) {
@@ -123,7 +135,6 @@ export class GameActor {
     } else {
       pending.reject(new Error(error ?? "Command failed"));
     }
-    await Promise.resolve();
   }
 
   /** Handle incoming command from another instance */

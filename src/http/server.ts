@@ -2,7 +2,7 @@ import express, { type Express, type Request, type Response, type NextFunction }
 import helmet from "helmet";
 import cors from "cors";
 import { createAuthMiddleware } from "./middleware/authMiddleware.js";
-import { metricsMiddleware } from "./middleware/metricsMiddleware.js";
+import { metricsMiddleware } from "./plugins/metrics.js";
 import { authRoutes } from "./routes/auth.js";
 import { usersRoutes } from "./routes/users.js";
 import { gamesRoutes } from "./routes/games.js";
