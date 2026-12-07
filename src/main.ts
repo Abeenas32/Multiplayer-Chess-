@@ -19,6 +19,9 @@ import { createPresenceService } from "./services/presenceService.js";
 import { createAbandonmentWorker } from "./workers/abandonmentWorker.js";
 import { createGameOwnership } from "./services/gameOwnership.js";
 import { createPubSub } from "./redis/pubsub.js";
+import { createRateLimiter } from "./lib/rateLimiter.js";
+import { metricsMiddleware, metricsHandler } from "./http/plugins/metrics.js";
+import { audit } from "./lib/audit.js";
 import type { ServerMessage } from "./ws/protocol.js";
 import { handleAuth } from "./ws/handlers/auth.js";
 import { handleQueueJoin } from "./ws/handlers/queueJoin.js";
@@ -128,6 +131,17 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
   const app = createHttpApp({ redis });
   logger.info("HTTP server created");
 
+  // Initialize rate limiter
+  createRateLimiter(redis);
+  logger.info("Rate limiter initialized");
+
+  // Add metrics middleware and endpoint
+  app.use(metricsMiddleware);
+  app.get("/metrics", (req: Request, res: Response) => {
+    void metricsHandler(req, res);
+  });
+  logger.info("Metrics endpoint enabled at /metrics");
+
   const httpServer = createServer(app);
 
   await new Promise<void>((resolve, reject) => {
@@ -187,6 +201,9 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
   if (recovered.length > 0) {
     logger.info({ recovered, count: recovered.length }, "Recovered orphaned games on startup");
   }
+
+  // Audit log startup
+  audit.startup(instanceId);
 
   // Create WebSocket gateway with inline message dispatch
   const gateway = createGateway(httpServer, {
@@ -305,6 +322,7 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
     await redis.quit();
     await closePool();
     clearTimeout(timer);
+    audit.shutdown(instanceId, signal);
     logger.info("shutdown complete");
   }
 
