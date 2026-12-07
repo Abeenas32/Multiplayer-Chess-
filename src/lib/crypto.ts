@@ -14,8 +14,9 @@ function getKeys(): { privateKey: ReturnType<typeof createPrivateKey>; publicKey
 
   const env = loadEnv();
 
-  const privateKeyPem = env.JWT_PRIVATE_KEY;
-  const publicKeyPem = env.JWT_PUBLIC_KEY;
+  // Handle keys that may have literal \n escape sequences instead of actual newlines
+  const privateKeyPem = env.JWT_PRIVATE_KEY.replace(/\\n/g, "\n");
+  const publicKeyPem = env.JWT_PUBLIC_KEY.replace(/\\n/g, "\n");
 
   if (!privateKeyPem || !publicKeyPem) {
     throw new Error("JWT_PRIVATE_KEY and JWT_PUBLIC_KEY must be set in environment");

@@ -84,4 +84,4 @@ npm test
 
 Never claim performance or scale numbers that have not been measured in Phase 13 (test/load/results.md).
 
-Windows / WSL: Keep the repo inside the WSL filesystem (~/projects), never /mnt/c.
+Windows : Keep the repo inside the Windows File System

@@ -1,0 +1,314 @@
+{
+  "info": {
+    "name": "Chess Backend API",
+    "description": "Complete API collection for testing Chess multiplayer backend",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000", "type": "string" },
+    { "key": "wsUrl", "value": "ws://localhost:3000/ws", "type": "string" },
+    { "key": "accessToken", "value": "", "type": "string" },
+    { "key": "refreshToken", "value": "", "type": "string" },
+    { "key": "userId", "value": "", "type": "string" },
+    { "key": "gameId", "value": "", "type": "string" },
+    { "key": "opponentId", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Health & Metrics",
+      "item": [
+        {
+          "name": "GET /health",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/health"
+          }
+        },
+        {
+          "name": "GET /metrics",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/metrics"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "POST /auth/register",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/auth/register",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"testuser_{{$timestamp}}\",\n  \"password\": \"Test123!\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  pm.environment.set('accessToken', pm.response.json().accessToken);",
+                  "  pm.environment.set('refreshToken', pm.response.json().refreshToken);",
+                  "  console.log('Tokens saved');",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /auth/login",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/auth/login",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"testuser\",\n  \"password\": \"Test123!\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  pm.environment.set('accessToken', pm.response.json().accessToken);",
+                  "  pm.environment.set('refreshToken', pm.response.json().refreshToken);",
+                  "  console.log('Tokens saved');",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /auth/guest",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/auth/guest",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  pm.environment.set('accessToken', pm.response.json().accessToken);",
+                  "  pm.environment.set('refreshToken', pm.response.json().refreshToken);",
+                  "  console.log('Guest tokens saved');",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /auth/refresh",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/auth/refresh",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  pm.environment.set('accessToken', pm.response.json().accessToken);",
+                  "  pm.environment.set('refreshToken', pm.response.json().refreshToken);",
+                  "  console.log('Tokens refreshed');",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /auth/logout",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/auth/logout",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Users",
+      "item": [
+        {
+          "name": "GET /users/:id (profile + ratings)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/users/{{userId}}"
+          }
+        },
+        {
+          "name": "GET /users/:id/games (paginated)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/users/{{userId}}/games",
+            "queryParams": [
+              { "key": "limit", "value": "20" },
+              { "key": "cursor", "value": "", "disabled": true }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Games",
+      "item": [
+        {
+          "name": "GET /games/:id (finished game + moves)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/games/{{gameId}}"
+          }
+        },
+        {
+          "name": "GET /games/:id/pgn (PGN export)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/games/{{gameId}}/pgn"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Leaderboard",
+      "item": [
+        {
+          "name": "GET /leaderboard?bucket=bullet",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/leaderboard",
+            "queryParams": [{ "key": "bucket", "value": "bullet" }]
+          }
+        },
+        {
+          "name": "GET /leaderboard?bucket=blitz",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/leaderboard",
+            "queryParams": [{ "key": "bucket", "value": "blitz" }]
+          }
+        },
+        {
+          "name": "GET /leaderboard?bucket=rapid",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/leaderboard",
+            "queryParams": [{ "key": "bucket", "value": "rapid" }]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Validation Error Tests",
+      "item": [
+        {
+          "name": "Invalid UUID format",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/users/not-a-uuid"
+          }
+        },
+        {
+          "name": "Register - missing fields",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/auth/register",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}" }
+          }
+        },
+        {
+          "name": "Register - weak password",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/auth/register",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"username\": \"test\",\n  \"password\": \"weak\"\n}" }
+          }
+        },
+        {
+          "name": "Register - short username",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/auth/register",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"username\": \"ab\",\n  \"password\": \"Test123!\"\n}" }
+          }
+        },
+        {
+          "name": "Leaderboard - invalid bucket",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/leaderboard",
+            "queryParams": [{ "key": "bucket", "value": "invalid" }]
+          }
+        },
+        {
+          "name": "User games - invalid limit",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/users/{{userId}}/games",
+            "queryParams": [{ "key": "limit", "value": "999" }]
+          }
+        },
+        {
+          "name": "User games - invalid cursor format",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/users/{{userId}}/games",
+            "queryParams": [{ "key": "cursor", "value": "not-a-date" }]
+          }
+        }
+      ]
+    },
+    {
+      "name": "WebSocket (manual - use wscat or Postman WS)",
+      "item": [
+        {
+          "name": "WS Connect & Auth",
+          "request": {
+            "url": "{{wsUrl}}",
+            "method": "GET"
+          }
+        }
+      ]
+    }
+  ],
+  "protocolProfileBehavior": {
+    "disableBodyPruning": true
+  }
+}

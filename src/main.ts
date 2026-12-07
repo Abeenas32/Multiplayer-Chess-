@@ -3,7 +3,6 @@ import { pathToFileURL } from "node:url";
 import express, { type Express, type Request, type Response } from "express";
 import { createServer, type Server as HttpServer } from "http";
 import { Redis, type Redis as RedisClient } from "ioredis";
-import { Pool } from "pg";
 import { loadEnv, type Env } from "./config/env.js";
 import { createLogger } from "./lib/logger.js";
 import type { Logger, Level } from "pino";
@@ -28,6 +27,7 @@ import { handleGameDrawOffer } from "./ws/handlers/gameDrawOffer.js";
 import { handleGameDrawAccept } from "./ws/handlers/gameDrawAccept.js";
 import { handleGameDrawDecline } from "./ws/handlers/gameDrawDecline.js";
 import { handlePing } from "./ws/handlers/ping.js";
+import { createPool, createDb, closePool } from "./db/client.js";
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
@@ -68,15 +68,9 @@ export interface RunningServer {
 }
 
 export async function startServer(env: Env, logger: Logger): Promise<RunningServer> {
-  const pool = new Pool({
-    connectionString: env.DATABASE_URL,
-    max: 10,
-    connectionTimeoutMillis: 5_000,
-    idleTimeoutMillis: 30_000,
-  });
-  pool.on("error", (error: Error) => {
-    logger.error({ err: error }, "postgres pool error");
-  });
+  // Create and initialize database pool and Drizzle instance
+  const pool = createPool(env.DATABASE_URL);
+  createDb(env.DATABASE_URL);
 
   const redis: RedisClient = new Redis(env.REDIS_URL, {
     lazyConnect: true,
@@ -247,7 +241,7 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
     });
 
     await redis.quit();
-    await pool.end();
+    await closePool();
     clearTimeout(timer);
     logger.info("shutdown complete");
   }

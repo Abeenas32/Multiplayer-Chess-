@@ -4,8 +4,9 @@ import { getTestDb, getTestApp } from "./setup.js";
 import { users, games, moves } from "../../src/db/schema.js";
 import { v4 as uuidv4 } from "uuid";
 
-const app = getTestApp();
-const db = getTestDb();
+// Get app and db lazily to ensure setup has run
+const getApp = () => getTestApp();
+const getDb = () => getTestDb();
 
 // Type definitions for test response bodies
 interface GameResponse {
@@ -36,7 +37,7 @@ describe("Games Routes - Integration", () => {
     // Create test users
     const user1Id = uuidv4();
     const user2Id = uuidv4();
-    await db.insert(users).values([
+    await getDb().insert(users).values([
       { id: user1Id, username: "player1", passwordHash: "hash1" },
       { id: user2Id, username: "player2", passwordHash: "hash2" },
     ]);
@@ -46,7 +47,7 @@ describe("Games Routes - Integration", () => {
 
     // Create a finished game
     testGameId = uuidv4();
-    await db.insert(games).values({
+    await getDb().insert(games).values({
       id: testGameId,
       whiteId: testUserId,
       blackId: testUser2Id,
@@ -61,7 +62,7 @@ describe("Games Routes - Integration", () => {
     });
 
     // Add moves
-    await db.insert(moves).values([
+    await getDb().insert(moves).values([
       { gameId: testGameId, ply: 1, san: "e4", uci: "e2e4", timeSpentMs: 1000 },
       { gameId: testGameId, ply: 2, san: "e5", uci: "e7e5", timeSpentMs: 1200 },
       { gameId: testGameId, ply: 3, san: "Nf3", uci: "g1f3", timeSpentMs: 800 },
@@ -71,7 +72,7 @@ describe("Games Routes - Integration", () => {
 
   describe("GET /games/:id", () => {
     it("returns finished game with moves", async () => {
-      const response = await request(app).get(`/games/${testGameId}`);
+      const response = await request(getApp()).get(`/games/${testGameId}`);
 
       expect(response.status).toBe(200);
       const body = response.body as GameResponse;
@@ -85,14 +86,14 @@ describe("Games Routes - Integration", () => {
     });
 
     it("returns 404 for non-existent game", async () => {
-      const response = await request(app).get(`/games/${uuidv4()}`);
+      const response = await request(getApp()).get(`/games/${uuidv4()}`);
       expect(response.status).toBe(404);
       const body = response.body as ErrorResponse;
       expect(body.error).toBe("not_found");
     });
 
     it("returns 400 for invalid UUID", async () => {
-      const response = await request(app).get("/games/not-a-uuid");
+      const response = await request(getApp()).get("/games/not-a-uuid");
       expect(response.status).toBe(400);
       const body = response.body as ErrorResponse;
       expect(body.error).toBe("validation_error");
@@ -100,7 +101,7 @@ describe("Games Routes - Integration", () => {
 
     it("returns 400 for active (non-finished) game", async () => {
       const activeGameId = uuidv4();
-      await db.insert(games).values({
+      await getDb().insert(games).values({
         id: activeGameId,
         whiteId: testUserId,
         blackId: testUser2Id,
@@ -109,7 +110,7 @@ describe("Games Routes - Integration", () => {
         startedAt: new Date(),
       });
 
-      const response = await request(app).get(`/games/${activeGameId}`);
+      const response = await request(getApp()).get(`/games/${activeGameId}`);
       expect(response.status).toBe(400);
       const body = response.body as ErrorResponse;
       expect(body.error).toBe("invalid_state");
@@ -118,7 +119,7 @@ describe("Games Routes - Integration", () => {
 
   describe("GET /games/:id/pgn", () => {
     it("returns PGN file for finished game", async () => {
-      const response = await request(app).get(`/games/${testGameId}/pgn`);
+      const response = await request(getApp()).get(`/games/${testGameId}/pgn`);
 
       expect(response.status).toBe(200);
       expect(response.headers["content-type"]).toBe("application/x-chess-pgn");
@@ -128,7 +129,7 @@ describe("Games Routes - Integration", () => {
     });
 
     it("returns 404 for non-existent game", async () => {
-      const response = await request(app).get(`/games/${uuidv4()}/pgn`);
+      const response = await request(getApp()).get(`/games/${uuidv4()}/pgn`);
       expect(response.status).toBe(404);
       const body = response.body as ErrorResponse;
       expect(body.error).toBe("not_found");
@@ -136,7 +137,7 @@ describe("Games Routes - Integration", () => {
 
     it("returns 400 for active (non-finished) game", async () => {
       const activeGameId = uuidv4();
-      await db.insert(games).values({
+      await getDb().insert(games).values({
         id: activeGameId,
         whiteId: testUserId,
         blackId: testUser2Id,
@@ -145,7 +146,7 @@ describe("Games Routes - Integration", () => {
         startedAt: new Date(),
       });
 
-      const response = await request(app).get(`/games/${activeGameId}/pgn`);
+      const response = await request(getApp()).get(`/games/${activeGameId}/pgn`);
       expect(response.status).toBe(400);
       const body = response.body as ErrorResponse;
       expect(body.error).toBe("invalid_state");
@@ -153,7 +154,7 @@ describe("Games Routes - Integration", () => {
 
     it("returns 404 for finished game without PGN", async () => {
       const noPgnGameId = uuidv4();
-      await db.insert(games).values({
+      await getDb().insert(games).values({
         id: noPgnGameId,
         whiteId: testUserId,
         blackId: testUser2Id,
@@ -167,7 +168,7 @@ describe("Games Routes - Integration", () => {
         endedAt: new Date("2024-01-01T10:10:00Z"),
       });
 
-      const response = await request(app).get(`/games/${noPgnGameId}/pgn`);
+      const response = await request(getApp()).get(`/games/${noPgnGameId}/pgn`);
       expect(response.status).toBe(404);
       const body = response.body as ErrorResponse;
       expect(body.error).toBe("not_found");

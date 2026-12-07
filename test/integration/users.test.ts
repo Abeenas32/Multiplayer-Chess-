@@ -4,8 +4,9 @@ import { getTestDb, getTestApp } from "./setup.js";
 import { users, games, moves, ratings, ratingHistory } from "../../src/db/schema.js";
 import { v4 as uuidv4 } from "uuid";
 
-const app = getTestApp();
-const db = getTestDb();
+// Get app and db lazily to ensure setup has run
+const getApp = () => getTestApp();
+const getDb = () => getTestDb();
 
 interface UserResponse {
   id: string;
@@ -43,7 +44,7 @@ describe("Users Routes - Integration", () => {
     // Create test users
     const user1Id = uuidv4();
     const user2Id = uuidv4();
-    await db.insert(users).values([
+    await getDb().insert(users).values([
       { id: user1Id, username: "player1", passwordHash: "hash1" },
       { id: user2Id, username: "player2", passwordHash: "hash2" },
     ]);
@@ -53,7 +54,7 @@ describe("Users Routes - Integration", () => {
 
     // Create a finished game
     testGameId = uuidv4();
-    await db.insert(games).values({
+    await getDb().insert(games).values({
       id: testGameId,
       whiteId: testUserId,
       blackId: testUser2Id,
@@ -68,7 +69,7 @@ describe("Users Routes - Integration", () => {
     });
 
     // Add moves
-    await db.insert(moves).values([
+    await getDb().insert(moves).values([
       { gameId: testGameId, ply: 1, san: "e4", uci: "e2e4", timeSpentMs: 1000 },
       { gameId: testGameId, ply: 2, san: "e5", uci: "e7e5", timeSpentMs: 1200 },
       { gameId: testGameId, ply: 3, san: "Nf3", uci: "g1f3", timeSpentMs: 800 },
@@ -76,14 +77,14 @@ describe("Users Routes - Integration", () => {
     ]);
 
     // Add ratings
-    await db.insert(ratings).values([
+    await getDb().insert(ratings).values([
       { userId: testUserId, timeControlBucket: "blitz", rating: 1600, deviation: 200, volatility: 50, gamesPlayed: 10 },
       { userId: testUserId, timeControlBucket: "rapid", rating: 1700, deviation: 180, volatility: 45, gamesPlayed: 15 },
       { userId: testUser2Id, timeControlBucket: "blitz", rating: 1400, deviation: 250, volatility: 55, gamesPlayed: 5 },
     ]);
 
     // Add rating history
-    await db.insert(ratingHistory).values({
+    await getDb().insert(ratingHistory).values({
       userId: testUserId,
       gameId: testGameId,
       before: { rating: 1500, deviation: 350, volatility: 60 },
@@ -93,7 +94,7 @@ describe("Users Routes - Integration", () => {
 
   describe("GET /users/:id", () => {
     it("returns user profile with ratings and history", async () => {
-      const response = await request(app).get(`/users/${testUserId}`);
+      const response = await request(getApp()).get(`/users/${testUserId}`);
 
       expect(response.status).toBe(200);
       const body = response.body as UserResponse;
@@ -117,14 +118,14 @@ describe("Users Routes - Integration", () => {
     });
 
     it("returns 404 for non-existent user", async () => {
-      const response = await request(app).get(`/users/${uuidv4()}`);
+      const response = await request(getApp()).get(`/users/${uuidv4()}`);
       expect(response.status).toBe(404);
       const body = response.body as ErrorResponse;
       expect(body.error).toBe("not_found");
     });
 
     it("returns 400 for invalid UUID", async () => {
-      const response = await request(app).get("/users/not-a-uuid");
+      const response = await request(getApp()).get("/users/not-a-uuid");
       expect(response.status).toBe(400);
       const body = response.body as ErrorResponse;
       expect(body.error).toBe("validation_error");
@@ -133,7 +134,7 @@ describe("Users Routes - Integration", () => {
 
   describe("GET /users/:id/games", () => {
     it("returns paginated games with moves", async () => {
-      const response = await request(app).get(`/users/${testUserId}/games`);
+      const response = await request(getApp()).get(`/users/${testUserId}/games`);
 
       expect(response.status).toBe(200);
       const body = response.body as GamesResponse;
@@ -147,7 +148,7 @@ describe("Users Routes - Integration", () => {
       // Create more games to test pagination
       for (let i = 0; i < 5; i++) {
         const gameId = uuidv4();
-        await db.insert(games).values({
+        await getDb().insert(games).values({
           id: gameId,
           whiteId: testUserId,
           blackId: testUser2Id,
@@ -162,7 +163,7 @@ describe("Users Routes - Integration", () => {
         });
       }
 
-      const response = await request(app).get(`/users/${testUserId}/games?limit=3`);
+      const response = await request(getApp()).get(`/users/${testUserId}/games?limit=3`);
       expect(response.status).toBe(200);
       const body = response.body as GamesResponse;
       expect(body.games).toHaveLength(3);
@@ -170,14 +171,14 @@ describe("Users Routes - Integration", () => {
     });
 
     it("returns 404 for non-existent user", async () => {
-      const response = await request(app).get(`/users/${uuidv4()}/games`);
+      const response = await request(getApp()).get(`/users/${uuidv4()}/games`);
       expect(response.status).toBe(404);
       const body = response.body as ErrorResponse;
       expect(body.error).toBe("not_found");
     });
 
     it("returns 400 for invalid limit", async () => {
-      const response = await request(app).get(`/users/${testUserId}/games?limit=200`);
+      const response = await request(getApp()).get(`/users/${testUserId}/games?limit=200`);
       expect(response.status).toBe(400);
       const body = response.body as ErrorResponse;
       expect(body.error).toBe("validation_error");

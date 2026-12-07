@@ -4,8 +4,9 @@ import { getTestDb, getTestApp } from "./setup.js";
 import { users, ratings, timeControlBucket } from "../../src/db/schema.js";
 import { v4 as uuidv4 } from "uuid";
 
-const app = getTestApp();
-const db = getTestDb();
+// Get app and db lazily to ensure setup has run
+const getApp = () => getTestApp();
+const getDb = () => getTestDb();
 
 type Bucket = (typeof timeControlBucket.enumValues)[number];
 
@@ -36,7 +37,7 @@ describe("Leaderboard Routes - Integration", () => {
     const userId5 = uuidv4();
     const userIds = [userId1, userId2, userId3, userId4, userId5];
 
-    await db.insert(users).values(
+    await getDb().insert(users).values(
       userIds.map((id, i) => ({ id, username: `player${i + 1}`, passwordHash: `hash${i + 1}` })),
     );
 
@@ -51,12 +52,12 @@ describe("Leaderboard Routes - Integration", () => {
       { userId: userId1, timeControlBucket: "rapid" as Bucket, rating: 2100, deviation: 90, volatility: 25, gamesPlayed: 60 },
       { userId: userId2, timeControlBucket: "bullet" as Bucket, rating: 1950, deviation: 110, volatility: 32, gamesPlayed: 45 },
     ];
-    await db.insert(ratings).values(ratingValues);
+    await getDb().insert(ratings).values(ratingValues);
   });
 
   describe("GET /leaderboard", () => {
     it("returns top players for blitz bucket ordered by rating", async () => {
-      const response = await request(app).get("/leaderboard?bucket=blitz");
+      const response = await request(getApp()).get("/leaderboard?bucket=blitz");
 
       expect(response.status).toBe(200);
       const body = response.body as LeaderboardResponse;
@@ -71,7 +72,7 @@ describe("Leaderboard Routes - Integration", () => {
     });
 
     it("returns top players for rapid bucket", async () => {
-      const response = await request(app).get("/leaderboard?bucket=rapid");
+      const response = await request(getApp()).get("/leaderboard?bucket=rapid");
 
       expect(response.status).toBe(200);
       const body = response.body as LeaderboardResponse;
@@ -82,7 +83,7 @@ describe("Leaderboard Routes - Integration", () => {
     });
 
     it("returns top players for bullet bucket", async () => {
-      const response = await request(app).get("/leaderboard?bucket=bullet");
+      const response = await request(getApp()).get("/leaderboard?bucket=bullet");
 
       expect(response.status).toBe(200);
       const body = response.body as LeaderboardResponse;
@@ -93,21 +94,21 @@ describe("Leaderboard Routes - Integration", () => {
     });
 
     it("returns 400 for invalid bucket", async () => {
-      const response = await request(app).get("/leaderboard?bucket=invalid");
+      const response = await request(getApp()).get("/leaderboard?bucket=invalid");
       expect(response.status).toBe(400);
       const body = response.body as ErrorResponse;
       expect(body.error).toBe("validation_error");
     });
 
     it("returns 400 for missing bucket parameter", async () => {
-      const response = await request(app).get("/leaderboard");
+      const response = await request(getApp()).get("/leaderboard");
       expect(response.status).toBe(400);
       const body = response.body as ErrorResponse;
       expect(body.error).toBe("validation_error");
     });
 
     it("includes all rating fields in response", async () => {
-      const response = await request(app).get("/leaderboard?bucket=blitz");
+      const response = await request(getApp()).get("/leaderboard?bucket=blitz");
 
       expect(response.status).toBe(200);
       const body = response.body as LeaderboardResponse;
