@@ -1,0 +1,129 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  NODE_VERSION: "22"
+  DATABASE_URL: postgres://chess:chess@localhost:5432/chess_test
+  REDIS_URL: redis://localhost:6379
+  JWT_PRIVATE_KEY: "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQDG6u6hlz36nckQ\nyAjj8je8qxdCU3t0qRf7wYgravwX/31mHu4hDMbOJWUyQSsSan7Da3SsygkSb40j\nEMy+lC28ch0QrLxhac2Gi3YoXZkoRld+8uMaaSuKh35d0n3iPoZTHwWk6rzTsuAr\nuI1SiaY0heJMZJplX+NN2oe7MNZ0n5AjqAU2g5sK7en93mCatprMZb5eeKixFAnf\nT5WLzyUXTPciH4Pq0cfvvtiM48I4m4AUb6AoRUzSPeTafUSe3XgM1DPvVXgb1RO4\nlv/MEYMbb67DUSbh25rylkbRijlarLqaQcAq8GQQBWtoEnxa38igUuI0OPegbyNl\n+u/hllDBAgMBAAECggEABa4szVmD0BXUaZHEyzmeBNm/6sl2g5DWmf5fVJoUA91s\nZ8+nTjNOtBFWT/aTc82tvAfkB5EnbCraVW+D4Uda/QAnO1Qrdv6t+1MdNy7hEkjb\n88ic2qK5NxYCckxyAtV1QYdnwltftA3uH+F/y6UZpXNTUIoo7I8t7wm4CYzt+tuM\nqn5TvCjjywbJDXyjuRVw1fAmwV2BBV31Z6T2d5uS4+dtzYQrZ8Ze6s7L+1OiL/2M\ncbPv3tXRQW2JT7lwO7ib2+AiJzbeyLRfFlFjhaCzISFBNQscg/0TFtifIgQuu62L\nwYvq3V5eQfSxUukYRRN6l1andn1YNpfGna6/de/9lwKBgQD8czcHDVbJvDURwLmn\nnzK4u4rz0NB5c5L1HTfOXwgnwZPrClH+l9VdbJ+EklPpCDA16eXrhHx1N1ajixEg\nbzgcDpoCmgzwC8C9x26On1tZAJtVwMr6RSeN6FsJdjmuUCiOdzFt7LBy2Sm+LIwi\nSPyd6XX6Oh21ZsMBwTqmiUP7MwKBgQDJtwIYJwmrXC9ceetypH7Dtx+ARlrHF+Pf\nq4p1xqiw8QCyOvYW3/ozf6xiza3woaXYHk/D/cQKzISHg/vGdswyRlDlTKmVUjIM\nHl6zYMw4fazWioRRzhJbKDpI9wFgc1OfGF7Zn/QTXfyJPjQMfMDyYeIzH2hhN2q3\nxlny8AbkOwKBgFU342x7AUAKS3PZthIyeGHJ1UcmxykobYRWv57nj440F2WxTyp9\nQKZP461R5Ad3Hycj9NxDFexPqOx+JmLniG5YM38LV7C0lvS5XMXCX4i03rrc4OgI\n7ihGNm0EPsZsArTM4Z+01X9/dUrgKNHuB3Ca/ZthgOPac5ulCdJr5cnnAoGAOc1z\nkDA/mRdFix501dlFahgjssJ2aO7zobiqaK2Q0YN+S5SRyGROckt3vqhp27a2q4Ok\nH+msL9wDbkHn+Cs6wH1d2Rdq0RtItChPwt9OJjH9QU1YNYjzwaN5cEc34ceqgsCd\nDYfEjXg1Ua69g4aMU+iwxS2O36zdq+PvCqq1jtkCgYEAqefeAX0Y+eplFjJIzaKF\n62OJOMKy2K0PVxb7AHf3ADf1EqH3KoUg+Ih9N/diQi57t7pR/dwo8FEC6KsX9A1A\nIgcJ9UKXx3A4quJ0xT4djbP6MG1W+W8kEOtT0QSr6c8/aUmy+7WKl5l6+6jE/DeN\nF7rGsnBTvlYcXWurltw0Uxo=\n-----END PRIVATE KEY-----"
+  JWT_PUBLIC_KEY: "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxuruoZc9+p3JEMgI4/I3\nvKsXQlN7dKkX+8GIK2r8F/99Zh7uIQzGziVlMkErEmp+w2t0rMoJEm+NIxDMvpQt\nvHIdEKy8YWnNhot2KF2ZKEZXfvLjGmkriod+XdJ94j6GUx8FpOq807LgK7iNUomm\nNIXiTGSaZV/jTdqHuzDWdJ+QI6gFNoObCu3p/d5gmraazGW+XniosRQJ30+Vi88l\nF0z3Ih+D6tHH777YjOPCOJuAFG+gKEVM0j3k2n1Ent14DNQz71V4G9UTuJb/zBGD\nG2+uw1Em4dua8pZG0Yo5Wqy6mkHAKvBkEAVraBJ8Wt/IoFLiNDj3oG8jZfrv4ZZQ\nwQIDAQAB\n-----END PUBLIC KEY-----"
+  ALLOWED_ORIGINS: "*"
+  LOG_LEVEL: silent
+
+jobs:
+  typecheck:
+    name: Typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run typecheck
+        run: npm run typecheck
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run lint
+        run: npm run lint
+
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: chess
+          POSTGRES_PASSWORD: chess
+          POSTGRES_DB: chess_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U chess -d chess_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Drizzle migrations
+        run: npm run db:generate
+
+      - name: Run tests
+        run: npm test
+        timeout-minutes: 10
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build TypeScript
+        run: npm run build
+
+      - name: Verify build output
+        run: |
+          test -f dist/main.js || (echo "dist/main.js missing" && exit 1)
+          test -d dist/src || (echo "dist/src missing" && exit 1)
+          test -d dist/redis/lua || (echo "dist/redis/lua missing" && exit 1)
+          test -d dist/db/migrations || (echo "dist/db/migrations missing" && exit 1)

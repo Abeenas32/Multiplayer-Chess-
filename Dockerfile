@@ -32,6 +32,9 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 
+# Install dumb-init for proper signal handling
+RUN apk add --no-cache dumb-init
+
 # Create non-root user
 RUN addgroup --system --gid 1001 nodejs
 RUN adduser --system --uid 1001 chess
@@ -50,4 +53,10 @@ EXPOSE 3000
 ENV PORT=3000
 ENV HOST=0.0.0.0
 
+# Health check for container orchestration
+HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 \
+  CMD wget -q --spider http://localhost:3000/ready || exit 1
+
+# Use dumb-init to handle signals properly
+ENTRYPOINT ["dumb-init", "--"]
 CMD ["node", "dist/main.js"]
