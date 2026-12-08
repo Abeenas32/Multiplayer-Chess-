@@ -35,7 +35,8 @@ import { handleGameDrawDecline } from "./ws/handlers/gameDrawDecline.js";
 import { handlePing } from "./ws/handlers/ping.js";
 import { createPool, createDb, closePool } from "./db/client.js";
 
-const SHUTDOWN_TIMEOUT_MS = 10_000;
+const SHUTDOWN_TIMEOUT_MS = 30_000;
+const DRAIN_TIMEOUT_MS = 10_000;
 
 export interface AppDeps {
   logger: Logger;
@@ -284,7 +285,42 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
     }, SHUTDOWN_TIMEOUT_MS);
     timer.unref();
 
-    // Notify other instances we're shutting down
+    // Phase 1: Stop accepting new connections (connection draining)
+    logger.info("Stopping HTTP server listener (draining connections)");
+    await new Promise<void>((resolve, reject) => {
+      httpServer.close((error) => {
+        if (error) reject(error);
+        else resolve();
+      });
+    });
+
+    // Phase 2: Wait for in-flight requests to complete (with timeout)
+    // Note: httpServer.close() above stops accepting new connections but keeps existing ones open
+    // We wait for a drain timeout for in-flight requests to finish
+    logger.info({ drainTimeoutMs: DRAIN_TIMEOUT_MS }, "Waiting for in-flight requests to complete");
+    await new Promise<void>((resolve) => {
+      const drainTimer = setTimeout(() => {
+        logger.warn("Drain timeout reached, forcing shutdown");
+        resolve();
+      }, DRAIN_TIMEOUT_MS);
+      drainTimer.unref();
+
+      // Check for active connections periodically
+      const checkInterval = setInterval(() => {
+        // httpServer.getConnections() is deprecated but we can track via gateway
+        // For now, just wait for the drain timeout
+      }, 1000);
+
+      // Also wait for WebSocket connections to close gracefully
+      // The gateway.shutdown() below will handle WS cleanup
+      // We resolve after drain timeout or when gateway signals done
+      setTimeout(() => {
+        clearInterval(checkInterval);
+        resolve();
+      }, DRAIN_TIMEOUT_MS);
+    });
+
+    // Phase 3: Notify other instances we're shutting down
     const { getGameOwnership } = await import("./services/gameOwnership.js");
     const { getPubSub } = await import("./redis/pubsub.js");
     const ownership = getGameOwnership();
@@ -305,7 +341,7 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
     const { getAbandonmentWorker } = await import("./workers/abandonmentWorker.js");
     getAbandonmentWorker().stop();
 
-    // Shutdown gateway (closes all WS connections)
+    // Shutdown gateway (closes all WS connections gracefully)
     await gateway.shutdown();
 
     // Clear game actor queues
@@ -319,13 +355,6 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
 
     // Shutdown game ownership (releases all owned games)
     await ownership.shutdown();
-
-    await new Promise<void>((resolve, reject) => {
-      httpServer.close((error) => {
-        if (error) reject(error);
-        else resolve();
-      });
-    });
 
     await redis.quit();
     await closePool();

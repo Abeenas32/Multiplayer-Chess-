@@ -14,9 +14,17 @@ import { createLogger } from "../lib/logger.js";
 import type { Level } from "pino";
 import { getRateLimiter, httpLoginLimiter, httpRegisterLimiter, httpRefreshLimiter, httpGeneralLimiter } from "../lib/rateLimiter.js";
 import { audit } from "../lib/audit.js";
+import { getPool } from "../db/client.js";
 
 export interface HttpServerDeps {
   redis: Redis;
+}
+
+// Wrapper to catch async errors and pass to Express error handler
+function asyncHandler(fn: (request: Request, response: Response, next: NextFunction) => void | Promise<void>) {
+  return (request: Request, response: Response, next: NextFunction): void => {
+    Promise.resolve(fn(request, response, next)).catch(next);
+  };
 }
 
 export function createHttpApp(deps: HttpServerDeps): Express {
@@ -153,10 +161,26 @@ export function createHttpApp(deps: HttpServerDeps): Express {
     Promise.resolve(createAuthMiddleware(deps.redis)(req, res, next)).catch(next);
   });
 
-  // Health check (no auth required, no rate limit)
+  // Health check (no auth required, no rate limit) - liveness probe
   app.get("/health", (_request: Request, response: Response) => {
     return response.status(200).send({ status: "ok" });
   });
+
+  // Readiness probe - checks DB and Redis connectivity
+  app.get("/ready", asyncHandler(async (_request: Request, response: Response): Promise<void> => {
+    // Check database connectivity
+    const pool = getPool();
+    await pool.query("SELECT 1");
+
+    // Check Redis connectivity
+    const pong = await deps.redis.ping();
+    if (pong !== "PONG") {
+      response.status(503).send({ status: "unavailable", reason: "redis_ping_failed" });
+      return;
+    }
+
+    response.status(200).send({ status: "ready" });
+  }));
 
   // Metrics endpoint (no auth required)
   app.get("/metrics", (_request: Request, response: Response) => {
