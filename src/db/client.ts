@@ -6,6 +6,7 @@ let pool: Pool | null = null;
 let db: NodePgDatabase<typeof schema> | null = null;
 
 export function createPool(databaseUrl: string): Pool {
+  if (pool) return pool;
   pool = new Pool({ connectionString: databaseUrl, max: 10 });
   pool.on("error", (error: Error) => {
     console.error("postgres pool error", error);
@@ -21,7 +22,8 @@ export function getPool(): Pool {
 }
 
 export function createDb(databaseUrl: string): NodePgDatabase<typeof schema> {
-  const pgPool = createPool(databaseUrl);
+  // Reuse the pool created by createPool() instead of opening a second one
+  const pgPool = pool ?? createPool(databaseUrl);
   db = drizzle(pgPool, { schema });
   return db;
 }
