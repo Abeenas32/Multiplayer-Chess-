@@ -4,7 +4,7 @@
 import { createLogger } from "../lib/logger.js";
 import { getMatchmakingService } from "../services/matchmakingService.js";
 
-const logger = createLogger({ level: "info" });
+const logger = createLogger();
 
 const TICK_INTERVAL_MS = 500;
 

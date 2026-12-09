@@ -6,7 +6,7 @@ import type { Connection } from "../connection.js";
 import type { ClientPingMessage } from "../protocol.js";
 import { createLogger } from "../../lib/logger.js";
 
-const logger = createLogger({ level: "info" });
+const logger = createLogger();
 
 export function handlePing(
   connection: Connection,

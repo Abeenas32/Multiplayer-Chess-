@@ -7,7 +7,7 @@ import { Redis } from "ioredis";
 import { createLogger } from "../lib/logger.js";
 import { RedisKeys } from "../redis/keys.js";
 
-const logger = createLogger({ level: "info" });
+const logger = createLogger();
 
 const GRACE_PERIOD_MS = 30_000;
 

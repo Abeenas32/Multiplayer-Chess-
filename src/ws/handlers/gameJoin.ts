@@ -7,7 +7,7 @@ import type { ClientGameJoinMessage } from "../protocol.js";
 import { createLogger } from "../../lib/logger.js";
 import { gameService } from "../../services/gameService.js";
 
-const logger = createLogger({ level: "info" });
+const logger = createLogger();
 
 export async function handleGameJoin(
   connection: Connection,

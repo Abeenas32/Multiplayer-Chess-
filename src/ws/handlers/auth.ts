@@ -8,7 +8,7 @@ import type { Connection } from "../connection.js";
 import type { ClientAuthMessage } from "../protocol.js";
 import { createLogger } from "../../lib/logger.js";
 
-const logger = createLogger({ level: "info" });
+const logger = createLogger();
 
 export function handleAuth(connection: Connection, _message: ClientAuthMessage): void {
   // Connection class already handles auth acknowledgment

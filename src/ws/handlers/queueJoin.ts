@@ -7,7 +7,7 @@ import type { ClientQueueJoinMessage } from "../protocol.js";
 import { createLogger } from "../../lib/logger.js";
 import { matchmakingService } from "../../services/matchmakingService.js";
 
-const logger = createLogger({ level: "info" });
+const logger = createLogger();
 
 export async function handleQueueJoin(
   connection: Connection,
