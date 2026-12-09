@@ -1,6 +1,6 @@
 import { getDb } from "../client.js";
 import { games, moves, type Game, type NewGame, type Move, type NewMove } from "../schema.js";
-import { eq, desc, and, lt } from "drizzle-orm";
+import { eq, desc, and, lt, or } from "drizzle-orm";
 import type { GameSnapshot } from "../../domain/types.js";
 
 export async function createGame(input: NewGame): Promise<Game> {
@@ -80,22 +80,19 @@ export async function listGamesByUser(
   const { limit = 20, cursor } = options;
   const db = getDb();
 
-  // Build query for games where user is white OR black
-  // We use a subquery approach: first get game IDs where user is white or black
-  const baseQuery = db
+  // Filter by player in SQL; served by (white_id, ended_at) / (black_id, ended_at)
+  return db
     .select()
     .from(games)
     .where(
       and(
         eq(games.status, "finished"),
+        or(eq(games.whiteId, userId), eq(games.blackId, userId)),
         cursor ? lt(games.endedAt, cursor) : undefined,
       ),
     )
     .orderBy(desc(games.endedAt))
-    .limit(limit * 2); // Fetch extra to account for filtering
-
-  const allGames = await baseQuery;
-  return allGames.filter((g) => g.whiteId === userId || g.blackId === userId).slice(0, limit);
+    .limit(limit);
 }
 
 export async function getGameMoves(gameId: string): Promise<Move[]> {

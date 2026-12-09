@@ -3,6 +3,20 @@ import { ratings, ratingHistory, users, type Rating, type NewRating, type NewRat
 import { eq, and, desc } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 
+/**
+ * Volatility is stored (and exposed by the REST API) as an integer x 1000:
+ * 60 means 0.06. applyRatingChanges takes real Glicko-2 values and scales
+ * them; readers get the stored form (use fromStoredVolatility for math).
+ */
+export const VOLATILITY_SCALE = 1000;
+const toStoredVolatility = (v: number): number => Math.round(v * VOLATILITY_SCALE);
+export const fromStoredVolatility = (v: number): number => v / VOLATILITY_SCALE;
+const toStored = (r: { rating: number; deviation: number; volatility: number }) => ({
+  rating: r.rating,
+  deviation: r.deviation,
+  volatility: toStoredVolatility(r.volatility),
+});
+
 export async function getRating(userId: string, bucket: string): Promise<Rating | null> {
   const db = getDb();
   const [rating] = await db
@@ -59,7 +73,7 @@ export async function applyRatingChanges(
         timeControlBucket: bucket as (typeof timeControlBucket.enumValues)[number],
         rating: whiteAfter.rating,
         deviation: whiteAfter.deviation,
-        volatility: whiteAfter.volatility,
+        volatility: toStoredVolatility(whiteAfter.volatility),
         gamesPlayed: 1, // We don't track incremental games here; the service layer handles it
       })
       .onConflictDoUpdate({
@@ -67,7 +81,7 @@ export async function applyRatingChanges(
         set: {
           rating: whiteAfter.rating,
           deviation: whiteAfter.deviation,
-          volatility: whiteAfter.volatility,
+          volatility: toStoredVolatility(whiteAfter.volatility),
           gamesPlayed: sql`${ratings.gamesPlayed} + 1`,
         },
       });
@@ -80,7 +94,7 @@ export async function applyRatingChanges(
         timeControlBucket: bucket as (typeof timeControlBucket.enumValues)[number],
         rating: blackAfter.rating,
         deviation: blackAfter.deviation,
-        volatility: blackAfter.volatility,
+        volatility: toStoredVolatility(blackAfter.volatility),
         gamesPlayed: 1,
       })
       .onConflictDoUpdate({
@@ -88,7 +102,7 @@ export async function applyRatingChanges(
         set: {
           rating: blackAfter.rating,
           deviation: blackAfter.deviation,
-          volatility: blackAfter.volatility,
+          volatility: toStoredVolatility(blackAfter.volatility),
           gamesPlayed: sql`${ratings.gamesPlayed} + 1`,
         },
       });
@@ -98,14 +112,14 @@ export async function applyRatingChanges(
       {
         userId: whiteId,
         gameId,
-        before: whiteBefore,
-        after: whiteAfter,
+        before: toStored(whiteBefore),
+        after: toStored(whiteAfter),
       },
       {
         userId: blackId,
         gameId,
-        before: blackBefore,
-        after: blackAfter,
+        before: toStored(blackBefore),
+        after: toStored(blackAfter),
       },
     ];
 

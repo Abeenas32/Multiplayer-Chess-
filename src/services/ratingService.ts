@@ -3,12 +3,12 @@
  * Orchestrates Glicko-2 rating updates at game end.
  */
 import { getBucket, glicko2Update, type GlickoRating } from "../domain/rating.js";
-import { getRating, applyRatingChanges } from "../db/repos/ratingRepo.js";
+import { getRating, applyRatingChanges, fromStoredVolatility } from "../db/repos/ratingRepo.js";
 import type { TimeControl } from "../domain/types.js";
 import { createLogger } from "../lib/logger.js";
 import type { GameResultCode, GameEndReason } from "../domain/result.js";
 
-const logger = createLogger({ level: "info" });
+const logger = createLogger();
 
 type GameResult = {
   result: GameResultCode;
@@ -32,11 +32,11 @@ export class RatingService {
     const blackRatingData = await getRating(blackId, bucket);
 
     const whiteRating: GlickoRating = whiteRatingData
-      ? { rating: whiteRatingData.rating, deviation: whiteRatingData.deviation, volatility: whiteRatingData.volatility }
+      ? { rating: whiteRatingData.rating, deviation: whiteRatingData.deviation, volatility: fromStoredVolatility(whiteRatingData.volatility) }
       : { rating: 1500, deviation: 350, volatility: 0.06 };
 
     const blackRating: GlickoRating = blackRatingData
-      ? { rating: blackRatingData.rating, deviation: blackRatingData.deviation, volatility: blackRatingData.volatility }
+      ? { rating: blackRatingData.rating, deviation: blackRatingData.deviation, volatility: fromStoredVolatility(blackRatingData.volatility) }
       : { rating: 1500, deviation: 350, volatility: 0.06 };
 
     // Compute scores
