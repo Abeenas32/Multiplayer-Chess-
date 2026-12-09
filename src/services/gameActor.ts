@@ -10,7 +10,7 @@ import type { GameOwnership } from "./gameOwnership.js";
 import { getGameService } from "./gameService.js";
 import { createLogger } from "../lib/logger.js";
 
-const logger = createLogger({ level: "info" });
+const logger = createLogger();
 
 interface Command<T> {
   execute: () => Promise<T>;
@@ -30,7 +30,7 @@ export class GameActor {
   private readonly processing = new Set<string>();
   private readonly ownership?: GameOwnership;
   private readonly pubsub?: PubSub;
-  private readonly pendingCommands = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; gameId: string; timeout: NodeJS.Timeout }>();
+  private readonly pendingCommands = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; timeout: NodeJS.Timeout }>();
 
   constructor(deps: GameActorDeps = {}) {
     this.ownership = deps.ownership;
@@ -49,8 +49,8 @@ export class GameActor {
     const isOwner = this.ownership ? await this.ownership.isOwner(gameId) : true;
 
     if (!isOwner) {
-      // Route to owner instance via pub/sub
-      return this.routeToOwner<T>(gameId, execute);
+      // Callers route to the owner with routeCommand(); never run here
+      throw new Error(`not_owner: game ${gameId} is owned by another instance`);
     }
 
     // Local processing (owner instance)
@@ -67,17 +67,13 @@ export class GameActor {
     });
   }
 
-  /** Route command to game owner instance - deprecated, use routeCommand */
-  private routeToOwner<T>(_gameId: string, _execute: () => Promise<T>): Promise<T> {
-    return Promise.reject(new Error("routeToOwner deprecated - use routeCommand with structured command"));
-  }
-
   /**
    * Route a structured command to the owner instance.
    * Used by gameService for move, resign, draw, etc.
    */
-  async routeCommand<T>(gameId: string, command: Omit<GameCommand, "gameId" | "commandId">): Promise<T> {
-    if (!this.pubsub) {
+  async routeCommand<T>(gameId: string, command: Omit<GameCommand, "gameId" | "commandId" | "replyTo">): Promise<T> {
+    const pubsub = this.pubsub;
+    if (!pubsub) {
       throw new Error("PubSub not available for command routing");
     }
 
@@ -86,60 +82,55 @@ export class GameActor {
       ...command,
       gameId,
       commandId,
+      replyTo: pubsub.getInstanceId(),
     };
 
-    // Subscribe to reply channel before sending command
-    await this.pubsub.subscribeToReply(gameId, commandId);
-
-    // Wait for response from owner with timeout
-    return new Promise<T>((resolve, reject) => {
+    const result = new Promise<T>((resolve, reject) => {
       const timeout = setTimeout(() => {
         this.pendingCommands.delete(commandId);
-        if (this.pubsub) {
-          void this.pubsub.unsubscribeFromReply(gameId, commandId);
-        }
         reject(new Error("Command timeout - owner did not respond"));
-      }, 5000); // 5 second timeout
+      }, 5000);
       timeout.unref();
-
-      this.pendingCommands.set(commandId, {
-        resolve: resolve as (v: unknown) => void,
-        reject,
-        gameId,
-        timeout
-      });
-      void this.pubsub!.publishCommand(gameId, fullCommand);
+      this.pendingCommands.set(commandId, { resolve: resolve as (v: unknown) => void, reject, timeout });
     });
+
+    const receivers = await pubsub.publishCommand(gameId, fullCommand);
+    if (receivers === 0) {
+      // No owner is listening (game ended, or takeover in progress)
+      const pending = this.pendingCommands.get(commandId);
+      if (pending) {
+        clearTimeout(pending.timeout);
+        this.pendingCommands.delete(commandId);
+        pending.reject(new Error("game_unavailable: no owner for this game"));
+      }
+    }
+    return result;
   }
 
   /** Handle incoming command reply from owner instance */
-  private async handleReply(reply: CommandReply): Promise<void> {
+  private handleReply(reply: CommandReply): Promise<void> {
     const { commandId, success, result, error } = reply;
     const pending = this.pendingCommands.get(commandId);
 
     if (!pending) {
       logger.warn({ commandId }, "Received reply for unknown command");
-      return;
+      return Promise.resolve();
     }
 
     this.pendingCommands.delete(commandId);
     clearTimeout(pending.timeout);
-
-    // Unsubscribe from reply channel
-    if (this.pubsub) {
-      await this.pubsub.unsubscribeFromReply(pending.gameId, commandId);
-    }
 
     if (success) {
       pending.resolve(result);
     } else {
       pending.reject(new Error(error ?? "Command failed"));
     }
+    return Promise.resolve();
   }
 
   /** Handle incoming command from another instance */
   private async handleRemoteCommand(command: GameCommand): Promise<void> {
-    const { commandId, gameId, type, userId, payload } = command;
+    const { commandId, gameId, type, userId, payload, replyTo } = command;
 
     logger.debug({ gameId, commandId, type }, "Executing remote command");
 
@@ -182,7 +173,7 @@ export class GameActor {
 
       // Publish success reply
       if (this.pubsub) {
-        await this.pubsub.publishReply(gameId, {
+        await this.pubsub.publishReply(replyTo, {
           commandId,
           success: true,
           result,
@@ -195,7 +186,7 @@ export class GameActor {
 
       // Publish error reply
       if (this.pubsub) {
-        await this.pubsub.publishReply(gameId, {
+        await this.pubsub.publishReply(replyTo, {
           commandId,
           success: false,
           error: err.message,
@@ -249,6 +240,10 @@ export class GameActor {
     }
     this.queues.clear();
     this.processing.clear();
+    for (const pending of this.pendingCommands.values()) {
+      clearTimeout(pending.timeout);
+      pending.reject(new Error("GameActor shutting down"));
+    }
     this.pendingCommands.clear();
   }
 }

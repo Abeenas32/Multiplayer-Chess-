@@ -2,12 +2,13 @@
  * Abandonment Worker - Phase 9
  * Polls every 5s for expired grace periods, handles abandonment via GameActor.
  */
-import { Redis } from "ioredis";
+import type { Redis } from "ioredis";
+import { getGameOwnership } from "../services/gameOwnership.js";
 import { createLogger } from "../lib/logger.js";
 import { getGameActor } from "../services/gameActor.js";
 import { getGameService } from "../services/gameService.js";
 
-const logger = createLogger({ level: "info" });
+const logger = createLogger();
 
 const POLL_INTERVAL_MS = 5_000;
 const GRACE_PERIOD_MS = 30_000;
@@ -64,10 +65,15 @@ export class AbandonmentWorker {
         );
         cursor = newCursor;
 
-        // Check each key
-        for (const key of keys) {
-          const data = await this.redis.hmget(key, "status", "disconnectedAt");
-          const [status, disconnectedAtStr] = data;
+        if (keys.length === 0) continue;
+        // One round trip per SCAN page instead of one per key
+        const pipeline = this.redis.pipeline();
+        for (const key of keys) pipeline.hmget(key, "status", "disconnectedAt");
+        const replies = (await pipeline.exec()) ?? [];
+
+        for (let i = 0; i < keys.length; i++) {
+          const key = keys[i]!;
+          const [status, disconnectedAtStr] = (replies[i]?.[1] as (string | null)[] | undefined) ?? [];
 
           if (status === "disconnected" && disconnectedAtStr) {
             const disconnectedAt = parseInt(disconnectedAtStr, 10);
@@ -82,27 +88,22 @@ export class AbandonmentWorker {
 
       logger.info({ count: abandonedKeys.length }, "Processing abandonments");
 
+      const ownership = getGameOwnership();
       for (const key of abandonedKeys) {
-        // Parse userId and gameId from key: presence:{userId}:{gameId}
+        // Key format: presence:{userId}:{gameId}
         const parts = key.split(":");
         if (parts.length !== 3) continue;
-
         const userId = parts[1];
         const gameId = parts[2];
         if (!userId || !gameId) continue;
 
-        // Remove the presence key
-        await this.redis.del(key);
+        // Only the owner ends the game; other instances leave the key alone
+        if (!ownership.isOwnedLocally(gameId)) continue;
 
-        // Delegate to GameActor for authoritative abandonment handling
         try {
-          const gameActor = getGameActor();
-          await gameActor.enqueue(gameId, async () => {
-            const gameService = getGameService();
-            await gameService.handleAbandonment(gameId, userId);
-          });
+          await getGameActor().enqueue(gameId, () => getGameService().handleAbandonment(gameId, userId));
         } catch (error) {
-          logger.error({ gameId, userId, err: error }, "Failed to enqueue abandonment handling");
+          logger.error({ gameId, userId, err: error }, "Failed to handle abandonment");
         }
       }
     } catch (error) {

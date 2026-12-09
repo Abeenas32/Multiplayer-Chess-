@@ -13,14 +13,13 @@ import { createGameActor } from "./services/gameActor.js";
 import { createGameRegistry } from "./services/gameRegistry.js";
 import { createGameService } from "./services/gameService.js";
 import { createMatchmakingService } from "./services/matchmakingService.js";
-import { createTimeoutWorker } from "./workers/timeoutWorker.js";
-import { createMatchmakerWorker } from "./workers/matchmakerWorker.js";
+import { createTimeoutWorker, getTimeoutWorker } from "./workers/timeoutWorker.js";
+import { createMatchmakerWorker, getMatchmakerWorker } from "./workers/matchmakerWorker.js";
 import { createPresenceService } from "./services/presenceService.js";
-import { createAbandonmentWorker } from "./workers/abandonmentWorker.js";
+import { createAbandonmentWorker, getAbandonmentWorker } from "./workers/abandonmentWorker.js";
+import { createRatingService } from "./services/ratingService.js";
 import { createGameOwnership } from "./services/gameOwnership.js";
 import { createPubSub } from "./redis/pubsub.js";
-import { createRateLimiter } from "./lib/rateLimiter.js";
-import { metricsMiddleware, metricsHandler } from "./http/plugins/metrics.js";
 import { audit } from "./lib/audit.js";
 import type { ServerMessage } from "./ws/protocol.js";
 import { handleAuth } from "./ws/handlers/auth.js";
@@ -36,7 +35,7 @@ import { handlePing } from "./ws/handlers/ping.js";
 import { createPool, createDb, closePool } from "./db/client.js";
 
 const SHUTDOWN_TIMEOUT_MS = 30_000;
-const DRAIN_TIMEOUT_MS = 10_000;
+const ORPHAN_SCAN_INTERVAL_MS = 10_000;
 
 export interface AppDeps {
   logger: Logger;
@@ -75,7 +74,7 @@ export interface RunningServer {
 }
 
 export async function startServer(env: Env, logger: Logger): Promise<RunningServer> {
-  // Create and initialize database pool and Drizzle instance
+  // One Postgres pool + Drizzle instance for the whole process
   const pool = createPool(env.DATABASE_URL);
   createDb(env.DATABASE_URL);
 
@@ -84,194 +83,151 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
     maxRetriesPerRequest: 1,
     enableOfflineQueue: false,
     connectTimeout: 5_000,
-    retryStrategy: (times) => {
-      if (times > 1) return null; // Stop retrying after 1 attempt
-      return 100;
-    },
+    // Keep reconnecting after a Redis restart instead of giving up for good
+    retryStrategy: (times) => Math.min(times * 200, 2_000),
   });
   redis.on("error", (error: Error) => {
     logger.error({ err: error }, "redis error");
   });
 
-  // Test connections with timeout - fail fast if DB/Redis unavailable
-  try {
-    await Promise.race([
-      pool.query("SELECT 1"),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error("Postgres connection timeout")), 5_000)
-      ),
-    ]);
-    logger.info("Postgres connection verified");
-  } catch (error) {
-    logger.error({ err: error }, "Failed to connect to Postgres");
+  // Fail fast if DB/Redis are unavailable at boot
+  await withTimeout(pool.query("SELECT 1"), 5_000, "Postgres connection timeout").catch((error: unknown) => {
     throw new Error(`Postgres unavailable: ${error instanceof Error ? error.message : String(error)}`);
-  }
+  });
+  logger.info("Postgres connection verified");
 
-  try {
-    await Promise.race([
-      redis.connect(),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error("Redis connection timeout")), 5_000)
-      ),
-    ]);
-    const pong = await redis.ping();
-    if (pong !== "PONG") {
-      throw new Error("Redis ping failed");
-    }
-    logger.info("Redis connection verified");
-  } catch (error) {
-    logger.error({ err: error }, "Failed to connect to Redis");
+  await withTimeout(redis.connect(), 5_000, "Redis connection timeout").catch((error: unknown) => {
     throw new Error(`Redis unavailable: ${error instanceof Error ? error.message : String(error)}`);
-  }
+  });
+  if ((await redis.ping()) !== "PONG") throw new Error("Redis unavailable: ping failed");
+  logger.info("Redis connection verified");
 
-  // Get instance ID for horizontal scaling
   const instanceId = env.INSTANCE_ID ?? `standalone-${process.pid}`;
   logger.info({ instanceId }, "Starting server instance");
 
-  logger.info("Creating HTTP server with auth routes");
+  // HTTP app (also initializes the rate limiter, metrics and /metrics)
   const app = createHttpApp({ redis });
-  logger.info("HTTP server created");
-
-  // Initialize rate limiter
-  createRateLimiter(redis);
-  logger.info("Rate limiter initialized");
-
-  // Add metrics middleware and endpoint
-  app.use(metricsMiddleware);
-  app.get("/metrics", (req: Request, res: Response) => {
-    void metricsHandler(req, res);
-  });
-  logger.info("Metrics endpoint enabled at /metrics");
-
   const httpServer = createServer(app);
 
-  await new Promise<void>((resolve, reject) => {
-    httpServer.listen(env.PORT, env.HOST, (error?: Error) => {
-      if (error) reject(error);
-      else resolve();
-    });
-  });
-
-  // Initialize services (singletons)
+  // Services (singletons) - order matters: later ones resolve earlier ones
   const gameRegistry = createGameRegistry({ redis });
   const gameOwnership = createGameOwnership({ redis, instanceId });
   const pubsub = createPubSub({ redis, redisUrl: env.REDIS_URL, instanceId });
   const gameActor = createGameActor({ ownership: gameOwnership, pubsub });
+  createRatingService();
+  createTimeoutWorker(redis);
   createGameService({ redis });
   createMatchmakingService({ redis });
-  createPresenceService(redis); // Presence service for reconnection/abandonment
-  createTimeoutWorker(redis).start(); // Start timeout worker for server-side clocks
-  createMatchmakerWorker().start(); // Start matchmaker worker for pairing
-  createAbandonmentWorker(redis).start(); // Start abandonment worker
+  createPresenceService(redis);
   const connectionRegistry = new ConnectionRegistry();
 
-  // Subscribe to game events from pub/sub and forward to gateway for WS delivery
-  pubsub.onGameEvent(async (_gameId, event) => {
-    // event.payload is the full ServerMessage - only game messages have gameId
-    const message = event.payload as ServerMessage & { gameId?: string };
-    if (message.gameId) {
-      gateway.broadcastToGame(message.gameId, message);
-    }
-    await Promise.resolve();
-  });
-
-  // Handle control messages (instance shutdown, recovery)
-  pubsub.onControl(async (msg) => {
-    if (msg.type === "instance.shutdown") {
-      logger.info({ instanceId: msg.instanceId, gameIds: msg.gameIds }, "Instance shutdown notification received");
-      // The games owned by the shutting down instance will be recovered via ownership TTL expiry
-      // Optionally trigger immediate recovery for those games
-      if (msg.gameIds && msg.gameIds.length > 0) {
-        for (const _gameId of msg.gameIds) {
-          // Re-add to timeout queue if needed
-          // Game will be claimed by another instance on next timeout poll
-        }
-      }
-    } else if (msg.type === "ownership.recover") {
-      logger.info({ instanceId: msg.instanceId }, "Ownership recovery requested");
-      // Trigger recovery scan with re-subscription
-      await gameOwnership.recoverOrphaned(async (gameId) => {
-        await pubsub.subscribeToGameEvents(gameId);
-        await pubsub.subscribeToCommands(gameId);
-        logger.info({ gameId }, "Re-subscribed to pub/sub for recovered game");
-      });
-    }
-  });
-
-  // Subscribe to control channel
-  await pubsub.subscribeToControl();
-
-  // Recover any orphaned games on startup
-  const recovered = await gameOwnership.recoverOrphaned(async (gameId) => {
-    await pubsub.subscribeToGameEvents(gameId);
-    await pubsub.subscribeToCommands(gameId);
-    logger.info({ gameId }, "Re-subscribed to pub/sub for recovered game");
-  });
-  if (recovered.length > 0) {
-    logger.info({ recovered, count: recovered.length }, "Recovered orphaned games on startup");
-  }
-
-  // Audit log startup
-  audit.startup(instanceId);
-
-  // Create WebSocket gateway with inline message dispatch
   const gateway = createGateway(httpServer, {
     redis,
     connectionRegistry,
     handleClientMessage: async (connection, message) => {
-      const clientMsg = message;
-      const msgType = clientMsg.type;
       try {
-        switch (msgType) {
+        switch (message.type) {
           case "auth":
-            handleAuth(connection, clientMsg);
+            handleAuth(connection, message);
             break;
           case "queue.join":
-            await handleQueueJoin(connection, clientMsg);
+            await handleQueueJoin(connection, message);
             break;
           case "queue.leave":
-            await handleQueueLeave(connection, clientMsg);
+            await handleQueueLeave(connection, message);
             break;
           case "game.join":
-            await handleGameJoin(connection, clientMsg);
+            await handleGameJoin(connection, message);
             break;
           case "game.move":
-            await handleGameMove(connection, clientMsg);
+            await handleGameMove(connection, message);
             break;
           case "game.resign":
-            await handleGameResign(connection, clientMsg);
+            await handleGameResign(connection, message);
             break;
           case "game.draw.offer":
-            await handleGameDrawOffer(connection, clientMsg);
+            await handleGameDrawOffer(connection, message);
             break;
           case "game.draw.accept":
-            await handleGameDrawAccept(connection, clientMsg);
+            await handleGameDrawAccept(connection, message);
             break;
           case "game.draw.decline":
-            await handleGameDrawDecline(connection, clientMsg);
+            await handleGameDrawDecline(connection, message);
             break;
           case "ping":
-            handlePing(connection, clientMsg);
+            handlePing(connection, message);
             break;
           default: {
-            // Exhaustiveness check - if we reach here, it's an unknown type
-            const unknownMsg: never = clientMsg;
-            void unknownMsg;
-            const unknownType = msgType as string;
+            const unknownMsg: never = message;
+            const unknownType = (unknownMsg as { type: string }).type;
             logger.warn({ type: unknownType }, "Unknown message type");
             connection.sendError("unknown_message", `Unknown message type: ${unknownType}`);
-            break;
           }
         }
       } catch (error) {
-        logger.error({ type: msgType, err: error }, "Handler error");
+        logger.error({ type: message.type, err: error }, "Handler error");
         connection.sendError("handler_error", "Failed to process message");
       }
     },
   });
 
-  let shutdownPromise: Promise<void> | null = null;
+  // Game events from any instance -> local sockets in that game
+  pubsub.onGameEvent(async (gameId, event) => {
+    const message = event.payload as ServerMessage;
+    gateway.broadcastToGame(gameId, message);
+    if (message.type === "game.end") {
+      // Non-owner instances subscribed on game.join; nothing more will arrive
+      await pubsub.unsubscribeFromGameEvents(gameId);
+    }
+  });
 
+  // Direct messages (e.g. queue.matched) -> the user's socket, if it is on this instance
+  pubsub.onUserMessage(({ userId, payload }) => {
+    connectionRegistry.get(userId)?.sendServerMessage(payload as ServerMessage);
+  });
+
+  const resubscribe = async (gameId: string): Promise<void> => {
+    await pubsub.subscribeToGameEvents(gameId);
+    await pubsub.subscribeToCommands(gameId);
+    logger.info({ gameId }, "Re-subscribed to pub/sub for recovered game");
+  };
+
+  pubsub.onControl(async (msg) => {
+    if (msg.instanceId === instanceId) return;
+    if (msg.type === "instance.shutdown" || msg.type === "ownership.recover") {
+      logger.info({ from: msg.instanceId, type: msg.type }, "Recovery requested by peer");
+      await gameOwnership.recoverOrphaned(resubscribe);
+    }
+  });
+  await pubsub.subscribeToControl();
+
+  // Take over games whose owner died: once at boot, then periodically
+  const recovered = await gameOwnership.recoverOrphaned(resubscribe);
+  if (recovered.length > 0) {
+    logger.info({ recovered, count: recovered.length }, "Recovered orphaned games on startup");
+  }
+  const recoveryTimer = setInterval(() => {
+    void gameOwnership.recoverOrphaned(resubscribe);
+  }, ORPHAN_SCAN_INTERVAL_MS);
+  recoveryTimer.unref();
+
+  // Background workers
+  createTimeoutWorker(redis).start();
+  createMatchmakerWorker().start();
+  createAbandonmentWorker(redis).start();
+
+  audit.startup(instanceId);
+
+  // Start accepting traffic only once everything is wired
+  await new Promise<void>((resolve, reject) => {
+    httpServer.once("error", reject);
+    httpServer.listen(env.PORT, env.HOST, () => {
+      httpServer.off("error", reject);
+      resolve();
+    });
+  });
+
+  let shutdownPromise: Promise<void> | null = null;
   const shutdown = (signal: string): Promise<void> => {
     shutdownPromise ??= closeAll(signal);
     return shutdownPromise;
@@ -285,77 +241,28 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
     }, SHUTDOWN_TIMEOUT_MS);
     timer.unref();
 
-    // Phase 1: Stop accepting new connections (connection draining)
-    logger.info("Stopping HTTP server listener (draining connections)");
-    await new Promise<void>((resolve, reject) => {
-      httpServer.close((error) => {
-        if (error) reject(error);
-        else resolve();
-      });
-    });
+    // 1. Stop accepting new connections; in-flight HTTP requests may finish
+    const httpClosed = new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    httpServer.closeIdleConnections();
 
-    // Phase 2: Wait for in-flight requests to complete (with timeout)
-    // Note: httpServer.close() above stops accepting new connections but keeps existing ones open
-    // We wait for a drain timeout for in-flight requests to finish
-    logger.info({ drainTimeoutMs: DRAIN_TIMEOUT_MS }, "Waiting for in-flight requests to complete");
-    await new Promise<void>((resolve) => {
-      const drainTimer = setTimeout(() => {
-        logger.warn("Drain timeout reached, forcing shutdown");
-        resolve();
-      }, DRAIN_TIMEOUT_MS);
-      drainTimer.unref();
-
-      // Check for active connections periodically
-      const checkInterval = setInterval(() => {
-        // httpServer.getConnections() is deprecated but we can track via gateway
-        // For now, just wait for the drain timeout
-      }, 1000);
-
-      // Also wait for WebSocket connections to close gracefully
-      // The gateway.shutdown() below will handle WS cleanup
-      // We resolve after drain timeout or when gateway signals done
-      setTimeout(() => {
-        clearInterval(checkInterval);
-        resolve();
-      }, DRAIN_TIMEOUT_MS);
-    });
-
-    // Phase 3: Notify other instances we're shutting down
-    const { getGameOwnership } = await import("./services/gameOwnership.js");
-    const { getPubSub } = await import("./redis/pubsub.js");
-    const ownership = getGameOwnership();
-    const pubsubInstance = getPubSub();
-
-    const ownedGames = await ownership.getOwnedGames();
-    await pubsubInstance.notifyShutdown(ownedGames);
-
-    // Stop timeout worker
-    const { getTimeoutWorker } = await import("./workers/timeoutWorker.js");
+    // 2. Stop background work
+    clearInterval(recoveryTimer);
     getTimeoutWorker().stop();
-
-    // Stop matchmaker worker
-    const { getMatchmakerWorker } = await import("./workers/matchmakerWorker.js");
     getMatchmakerWorker().stop();
-
-    // Stop abandonment worker
-    const { getAbandonmentWorker } = await import("./workers/abandonmentWorker.js");
     getAbandonmentWorker().stop();
 
-    // Shutdown gateway (closes all WS connections gracefully)
+    // 3. Tell peers to take over our games right away
+    await pubsub.notifyShutdown(await gameOwnership.getOwnedGames()).catch(() => {});
+
+    // 4. Close WebSockets. Upgraded sockets keep httpServer.close() pending,
+    //    so this must happen before we wait for the HTTP server.
     await gateway.shutdown();
+    await httpClosed;
 
-    // Clear game actor queues
     gameActor.clear();
-
-    // Clear game registry
     gameRegistry.clear();
-
-    // Shutdown pub/sub
-    await pubsubInstance.shutdown();
-
-    // Shutdown game ownership (releases all owned games)
-    await ownership.shutdown();
-
+    await pubsub.shutdown();
+    await gameOwnership.shutdown();
     await redis.quit();
     await closePool();
     clearTimeout(timer);
@@ -365,6 +272,14 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
 
   logger.info({ host: env.HOST, port: env.PORT, instanceId }, "listening");
   return { app, httpServer, gateway, shutdown };
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 function loadDotEnv(file = ".env"): void {
@@ -399,11 +314,8 @@ export async function boot(): Promise<void> {
   loadDotEnv();
   const env = loadEnv();
   const logger = createLogger({ level: env.LOG_LEVEL === "silent" ? "fatal" : (env.LOG_LEVEL as Level) });
-  console.log("Starting server...", { env: { NODE_ENV: env.NODE_ENV, PORT: env.PORT } });
-  logger.info("Starting server...");
-  console.log("About to call startServer");
+  logger.info({ nodeEnv: env.NODE_ENV, port: env.PORT }, "Starting server...");
   const server = await startServer(env, logger);
-  console.log("Server started successfully");
 
   const onSignal = (signal: NodeJS.Signals): void => {
     void server.shutdown(signal).then(
@@ -424,8 +336,8 @@ export async function boot(): Promise<void> {
 
 if (isDirectRun()) {
   boot().catch((error: unknown) => {
-    const logger = createLogger({ level: "fatal" as Level });
-    logger.error({ err: error }, "boot failed");
+    // Plain stderr: the logger may not be usable if boot failed early
+    console.error("boot failed:", error);
     process.exit(1);
   });
 }

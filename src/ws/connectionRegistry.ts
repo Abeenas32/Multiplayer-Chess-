@@ -1,97 +1,98 @@
 /**
- * Connection Registry - Maps userId to active WebSocket Connection.
- * Ensures single active socket per user per game.
+ * Connection Registry - Maps userId to its active WebSocket Connection
+ * (one socket per user) and indexes connections by game for O(1) broadcast.
  */
 import type { Connection } from "./connection.js";
 import { createLogger } from "../lib/logger.js";
 import type { ServerMessage } from "./protocol.js";
+import { serializeServerMessage } from "./protocol.js";
 
-const logger = createLogger({ level: "info" });
+const logger = createLogger();
 
 export class ConnectionRegistry {
   private readonly connections = new Map<string, Connection>();
+  private readonly byGame = new Map<string, Set<Connection>>();
 
-  /** Register a new connection for a user */
+  /** Register a new connection; an older socket for the same user is replaced */
   register(connection: Connection): void {
     const userId = connection.getUserId();
     const existing = this.connections.get(userId);
-
-    if (existing) {
-      logger.warn({ userId, existingGame: existing.getCurrentGameId() }, "Replacing existing connection for user");
-      existing.close(1000, "replaced_by_new_connection");
-    }
-
     this.connections.set(userId, connection);
-    logger.debug({ userId }, "Connection registered");
+    if (existing && existing !== connection) {
+      logger.info({ userId }, "Replacing existing connection for user");
+      existing.close(4000, "replaced_by_new_connection");
+    }
   }
 
-  /** Unregister a connection */
-  unregister(userId: string): void {
-    this.connections.delete(userId);
-    logger.debug({ userId }, "Connection unregistered");
+  /** Remove a connection (no-op if a newer one already replaced it) */
+  unregister(connection: Connection): void {
+    const userId = connection.getUserId();
+    if (this.connections.get(userId) === connection) {
+      this.connections.delete(userId);
+    }
+    const gameId = connection.getCurrentGameId();
+    if (gameId) this.removeFromGame(connection, gameId);
   }
 
-  /** Get connection by user ID */
+  /** Keep the game index in sync when a connection joins a game */
+  moveToGame(connection: Connection, previousGameId: string | null): void {
+    if (previousGameId) this.removeFromGame(connection, previousGameId);
+    const gameId = connection.getCurrentGameId();
+    if (!gameId) return;
+    let set = this.byGame.get(gameId);
+    if (!set) {
+      set = new Set();
+      this.byGame.set(gameId, set);
+    }
+    set.add(connection);
+  }
+
+  private removeFromGame(connection: Connection, gameId: string): void {
+    const set = this.byGame.get(gameId);
+    if (!set) return;
+    set.delete(connection);
+    if (set.size === 0) this.byGame.delete(gameId);
+  }
+
   get(userId: string): Connection | undefined {
     return this.connections.get(userId);
   }
 
-  /** Check if user is connected */
   has(userId: string): boolean {
     return this.connections.has(userId);
   }
 
-  /** Get all connections for a game (for broadcasting) */
   getByGameId(gameId: string): Connection[] {
-    const result: Connection[] = [];
-    for (const conn of this.connections.values()) {
-      if (conn.getCurrentGameId() === gameId) {
-        result.push(conn);
-      }
-    }
-    return result;
+    return Array.from(this.byGame.get(gameId) ?? []);
   }
 
-  /** Broadcast a message to all connections in a game */
+  /** Broadcast to everyone in a game; the message is serialized once */
   broadcastToGame(gameId: string, message: ServerMessage): void {
-    const connections = this.getByGameId(gameId);
-    if (connections.length === 0) return;
-
-    for (const conn of connections) {
-      try {
-        conn.sendServerMessage(message);
-      } catch (error) {
-        logger.warn({ gameId, userId: conn.getUserId(), err: error }, "Failed to broadcast to connection");
-      }
-    }
+    const set = this.byGame.get(gameId);
+    if (!set || set.size === 0) return;
+    const data = serializeServerMessage(message);
+    for (const conn of set) conn.sendRaw(data, message.type);
   }
 
-  /** Get connection count */
   size(): number {
     return this.connections.size;
   }
 
-  /** Get all user IDs */
   getAllUserIds(): string[] {
     return Array.from(this.connections.keys());
   }
 
-  /** Broadcast message to all connected users */
   broadcastAll(message: ServerMessage): void {
-    for (const conn of this.connections.values()) {
-      try {
-        conn.sendServerMessage(message);
-      } catch (error) {
-        logger.warn({ userId: conn.getUserId(), err: error }, "Failed to broadcast to connection");
-      }
-    }
+    const data = serializeServerMessage(message);
+    for (const conn of this.connections.values()) conn.sendRaw(data, message.type);
   }
 
-  /** Cleanup all connections (shutdown) */
+  /** Close every socket (shutdown) */
   closeAll(): void {
-    for (const conn of this.connections.values()) {
+    for (const conn of Array.from(this.connections.values())) {
       conn.close(1001, "server_shutdown");
     }
     this.connections.clear();
+    this.byGame.clear();
   }
 }

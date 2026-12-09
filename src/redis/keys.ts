@@ -7,6 +7,9 @@ export const RedisKeys = {
   /** game:state:{gameId} - Hot snapshot of Game + Clock (String JSON, TTL) */
   gameState: (gameId: string) => `game:state:${gameId}`,
 
+  /** game:clock:{gameId} - Portable clock state (String JSON, TTL) for takeover */
+  gameClock: (gameId: string) => `game:clock:${gameId}`,
+
   /** game:owner:{gameId} - Instance ownership lock (String, TTL) */
   gameOwner: (gameId: string) => `game:owner:${gameId}`,
 
