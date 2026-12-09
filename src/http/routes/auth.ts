@@ -5,7 +5,7 @@ import { type AuthenticatedRequest, requireAuth } from "../middleware/authMiddle
 import { createLogger } from "../../lib/logger.js";
 import { audit, trackLoginFailure, clearLoginFailures } from "../../lib/audit.js";
 
-const logger = createLogger({ level: "info" });
+const logger = createLogger();
 
 // Extend Request to include validatedBody
 interface ValidatedRequest extends Request {

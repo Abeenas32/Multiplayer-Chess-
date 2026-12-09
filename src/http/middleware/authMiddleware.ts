@@ -15,7 +15,7 @@ export function createAuthMiddleware(redis: Redis) {
     authServiceInstance = new AuthService({ redis });
   }
   const authService = authServiceInstance;
-  const logger = createLogger({ level: "info" });
+  const logger = createLogger();
 
   // Return async middleware function - Express will await the returned promise
   return async (request: AuthenticatedRequest, _response: Response, next: NextFunction): Promise<void> => {
