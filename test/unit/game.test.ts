@@ -549,3 +549,43 @@ describe("snapshots and public view", () => {
     expect(game.toPublicView().moves).toHaveLength(1);
   });
 });
+
+describe("Game.flag / abandon / toPgn", () => {
+  it("records a timeout loss for the flagged side", () => {
+    const game = newGame();
+    play(game, "e2e4");
+    const result = game.flag(game.turn());
+    expect(result).toMatchObject({ result: GameResultCode.whiteWin, reason: GameEndReason.timeout, winner: "w" });
+    expect(game.toSnapshot().status).toBe("finished");
+  });
+
+  it("does nothing once the game is over", () => {
+    const game = newGame();
+    game.resign(white.id);
+    expect(game.flag("b")).toBeNull();
+    expect(game.abandon(black.id)).toBeNull();
+    expect(game.toSnapshot().result?.reason).toBe(GameEndReason.resignation);
+  });
+
+  it("records an abandonment loss and ignores non-participants", () => {
+    const game = newGame();
+    expect(game.abandon("stranger")).toBeNull();
+    expect(game.abandon(white.id)).toMatchObject({ reason: GameEndReason.abandonment, winner: "b" });
+  });
+
+  it("survives a snapshot round trip after a timeout", () => {
+    const game = newGame();
+    game.flag("w");
+    const restored = Game.fromSnapshot(game.toSnapshot());
+    expect(restored.toSnapshot().result?.reason).toBe(GameEndReason.timeout);
+  });
+
+  it("exports PGN with headers, move numbers, checks and result", () => {
+    const game = newGame();
+    for (const uci of ["e2e4", "e7e5", "d1h5", "b8c6", "f1c4", "g8f6", "h5f7"]) play(game, uci);
+    const pgn = game.toPgn();
+    expect(pgn).toContain('[White "alice"]');
+    expect(pgn).toContain('[Result "1-0"]');
+    expect(pgn).toContain("1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0");
+  });
+});

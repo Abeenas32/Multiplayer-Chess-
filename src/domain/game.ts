@@ -315,6 +315,58 @@ export class Game {
   }
 
   /**
+   * The side to move ran out of time. Pure: the caller (server clock) decides
+   * that the flag fell; this only records the result. Per FIDE rules a flag
+   * against a lone king is still a loss here (no insufficient-material check).
+   */
+  flag(side: Side): GameResult | null {
+    if (this.status === "finished") return null;
+    const result = side === "w" ? blackWin(GameEndReason.timeout) : whiteWin(GameEndReason.timeout);
+    this.finish(result);
+    return { ...result };
+  }
+
+  /** A participant left and did not return within the grace period. */
+  abandon(userId: string): GameResult | null {
+    if (this.status === "finished") return null;
+    const side = this.sideOf(userId);
+    if (!side) return null;
+    const result =
+      side === "w" ? blackWin(GameEndReason.abandonment) : whiteWin(GameEndReason.abandonment);
+    this.finish(result);
+    return { ...result };
+  }
+
+  /** Side to move in the current position. */
+  turn(): Side {
+    return this.chess.turn();
+  }
+
+  /** PGN of the game with standard headers. */
+  toPgn(): string {
+    const result = this.result?.result ?? "*";
+    const headers: [string, string][] = [
+      ["Event", "Online game"],
+      ["Site", "chess-backend"],
+      ["Date", this.startedAt.slice(0, 10).replace(/-/g, ".")],
+      ["White", this.white.username],
+      ["Black", this.black.username],
+      ["Result", result],
+      ["TimeControl", `${this.timeControl.initialMs / 1000}+${this.timeControl.incrementMs / 1000}`],
+    ];
+    const replay = new Chess(this.initialFen);
+    const tokens: string[] = [];
+    for (const move of this.moves) {
+      if (replay.turn() === "w") tokens.push(`${replay.moveNumber()}.`);
+      else if (tokens.length === 0) tokens.push(`${replay.moveNumber()}...`);
+      tokens.push(replay.move(move.uci).san);
+    }
+    tokens.push(result);
+    const headerBlock = headers.map(([k, v]) => `[${k} "${v.replace(/"/g, "'")}"]`).join("\n");
+    return `${headerBlock}\n\n${tokens.join(" ")}\n`;
+  }
+
+  /**
    * If the position is a chess terminal, finish the game. Resignation and
    * agreed draws are recorded by their own methods and are left untouched.
    */
