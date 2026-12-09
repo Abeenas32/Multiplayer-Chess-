@@ -2,20 +2,11 @@
  * Redis-backed distributed token bucket rate limiter.
  * Replaces in-memory rate limiters for horizontal scaling.
  */
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { Redis } from "ioredis";
+import type { Redis } from "ioredis";
 import { createLogger } from "./logger.js";
+import { runScript } from "../redis/scripts.js";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(dirname(__filename)); // src/
-
-function dirname(path: string): string {
-  return path.split("/").slice(0, -1).join("/");
-}
-
-const logger = createLogger({ level: "info" });
+const logger = createLogger();
 
 export interface RateLimitConfig {
   /** Maximum tokens in bucket */
@@ -34,12 +25,9 @@ export interface RateLimitResult {
 
 export class RateLimiter {
   private readonly redis: Redis;
-  private readonly rateLimitSha: string;
 
   constructor(redis: Redis) {
     this.redis = redis;
-    const luaScript = readFileSync(join(__dirname, "redis/lua/rateLimit.lua"), "utf8");
-    this.rateLimitSha = this.redis.script("LOAD", luaScript) as unknown as string;
   }
 
   /**
@@ -55,15 +43,12 @@ export class RateLimiter {
     const refillRatePerMs = config.refillRatePerSec / 1000;
 
     try {
-      const result = await this.redis.evalsha(
-        this.rateLimitSha,
-        1,
-        key,
-        config.capacity.toString(),
-        refillRatePerMs.toString(),
-        cost.toString(),
-        nowMs.toString()
-      ) as [number, number, number];
+      const result = await runScript<[number, number, number]>(
+        this.redis,
+        "rateLimit",
+        [key],
+        [config.capacity, refillRatePerMs, cost, nowMs],
+      );
 
       const [allowed, remaining, retryAfterMs] = result;
       return {

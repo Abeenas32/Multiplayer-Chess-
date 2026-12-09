@@ -10,8 +10,9 @@
 local waitingKey = KEYS[1]
 local playersPrefix = KEYS[2]
 local maxDiff = tonumber(ARGV[1])
-local minRating = tonumber(ARGV[2])
-local maxRating = tonumber(ARGV[3])
+-- Bounds are passed through as strings so "-inf"/"+inf" work
+local minRating = ARGV[2]
+local maxRating = ARGV[3]
 
 -- Get up to 100 candidates within rating range
 local candidates = redis.call('ZRANGEBYSCORE', waitingKey, minRating, maxRating, 'LIMIT', 0, 100)
@@ -23,7 +24,7 @@ end
 -- Try to find a pair within maxDiff
 for i = 1, #candidates do
   local userId1 = candidates[i]
-  local rating1 = redis.call('ZSCORE', waitingKey, userId1)
+  local rating1 = tonumber(redis.call('ZSCORE', waitingKey, userId1))
 
   -- Find opponent within window
   local minOpp = rating1 - maxDiff

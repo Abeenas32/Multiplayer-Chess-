@@ -3,21 +3,12 @@
  * Uses Redis SET with TTL for ownership claims, renewed periodically.
  * TTL: 30 seconds (OWNERSHIP_TTL_SECONDS), renewed every 10 seconds.
  */
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { Redis } from "ioredis";
+import type { Redis } from "ioredis";
 import { createLogger } from "../lib/logger.js";
 import { RedisKeys, OWNERSHIP_TTL_SECONDS } from "../redis/keys.js";
+import { runScript } from "../redis/scripts.js";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(dirname(__filename)); // src/
-
-const logger = createLogger({ level: "info" });
-
-function dirname(path: string): string {
-  return path.split("/").slice(0, -1).join("/");
-}
+const logger = createLogger();
 
 export interface GameOwnershipDeps {
   redis: Redis;
@@ -27,21 +18,12 @@ export interface GameOwnershipDeps {
 export class GameOwnership {
   private readonly redis: Redis;
   private readonly instanceId: string;
-  private readonly claimOwnershipSha: string;
-  private readonly renewOwnershipSha: string;
   private readonly renewIntervals = new Map<string, NodeJS.Timeout>();
   private readonly RENEW_INTERVAL_MS = 10_000; // Renew every 10s (TTL is 30s)
 
   constructor(deps: GameOwnershipDeps) {
     this.redis = deps.redis;
     this.instanceId = deps.instanceId;
-
-    // Load Lua scripts
-    const claimLua = readFileSync(join(__dirname, "redis/lua/claimOwnership.lua"), "utf8");
-    const renewLua = readFileSync(join(__dirname, "redis/lua/renewOwnership.lua"), "utf8");
-
-    this.claimOwnershipSha = this.redis.script("LOAD", claimLua) as unknown as string;
-    this.renewOwnershipSha = this.redis.script("LOAD", renewLua) as unknown as string;
   }
 
   /**
@@ -52,13 +34,10 @@ export class GameOwnership {
   async claim(gameId: string): Promise<boolean> {
     const key = RedisKeys.gameOwner(gameId);
     try {
-      const result = await this.redis.evalsha(
-        this.claimOwnershipSha,
-        1,
-        key,
+      const result = await runScript<number>(this.redis, "claimOwnership", [key], [
         this.instanceId,
-        OWNERSHIP_TTL_SECONDS.toString()
-      ) as number;
+        OWNERSHIP_TTL_SECONDS,
+      ]);
 
       const success = result === 1;
       if (success) {
@@ -80,13 +59,10 @@ export class GameOwnership {
   async renew(gameId: string): Promise<boolean> {
     const key = RedisKeys.gameOwner(gameId);
     try {
-      const result = await this.redis.evalsha(
-        this.renewOwnershipSha,
-        1,
-        key,
+      const result = await runScript<number>(this.redis, "renewOwnership", [key], [
         this.instanceId,
-        OWNERSHIP_TTL_SECONDS.toString()
-      ) as number;
+        OWNERSHIP_TTL_SECONDS,
+      ]);
 
       return result === 1;
     } catch (error) {
@@ -101,15 +77,7 @@ export class GameOwnership {
   async release(gameId: string): Promise<void> {
     const key = RedisKeys.gameOwner(gameId);
     try {
-      // Use Lua to ensure atomic check-and-delete
-      const lua = `
-        if redis.call('GET', KEYS[1]) == ARGV[1] then
-          return redis.call('DEL', KEYS[1])
-        else
-          return 0
-        end
-      `;
-      await this.redis.eval(lua, 1, key, this.instanceId);
+      await runScript<number>(this.redis, "releaseOwnership", [key], [this.instanceId]);
       logger.debug({ gameId, instanceId: this.instanceId }, "Game ownership released");
     } catch (error) {
       logger.error({ gameId, instanceId: this.instanceId, err: error }, "Failed to release game ownership");
@@ -128,6 +96,14 @@ export class GameOwnership {
       logger.error({ gameId, instanceId: this.instanceId, err: error }, "Failed to check game ownership");
       return false;
     }
+  }
+
+  /**
+   * Cheap in-memory check: true while this instance is renewing the lock.
+   * Used to decide whether a command can skip the pub/sub round trip.
+   */
+  isOwnedLocally(gameId: string): boolean {
+    return this.renewIntervals.has(gameId);
   }
 
   /**
@@ -184,36 +160,32 @@ export class GameOwnership {
    */
   async recoverOrphaned(onRecovered?: (gameId: string) => Promise<void>): Promise<string[]> {
     const recovered: string[] = [];
-    const pattern = "game:owner:*";
+    const statePrefix = RedisKeys.gameState("");
 
     try {
-      // Use SCAN to find all ownership keys
+      // An orphan is an active game whose state still exists but whose owner
+      // lock has expired (the key is gone), so scan game state, not owner keys.
       let cursor = "0";
       do {
-        const [newCursor, keys] = await this.redis.scan(cursor, "MATCH", pattern, "COUNT", 100);
+        const [newCursor, keys] = await this.redis.scan(cursor, "MATCH", `${statePrefix}*`, "COUNT", 100);
         cursor = newCursor;
+        if (keys.length === 0) continue;
 
-        for (const key of keys) {
-          const gameId = key.replace("game:owner:", "");
+        const gameIds = keys.map((key) => key.slice(statePrefix.length));
+        const pipeline = this.redis.pipeline();
+        for (const gameId of gameIds) pipeline.exists(RedisKeys.gameOwner(gameId));
+        const results = (await pipeline.exec()) ?? [];
 
-          // Check if key has TTL (expired locks won't have TTL or will be gone)
-          const ttl = await this.redis.ttl(key);
+        for (let i = 0; i < gameIds.length; i++) {
+          const gameId = gameIds[i]!;
+          const ownerExists = results[i]?.[1] === 1;
+          if (ownerExists || this.renewIntervals.has(gameId)) continue;
 
-          // If TTL is -2 (key doesn't exist) or -1 (no expiry), try to claim
-          // Actually, if TTL is -1 it means no expiry set - treat as orphaned
-          // If TTL > 0, it's still owned
-          if (ttl <= 0) {
-            const claimed = await this.claim(gameId);
-            if (claimed) {
-              recovered.push(gameId);
-              this.startRenewal(gameId);
-              logger.info({ gameId, instanceId: this.instanceId }, "Recovered orphaned game");
-
-              // Re-subscribe to pub/sub channels
-              if (onRecovered) {
-                await onRecovered(gameId);
-              }
-            }
+          if (await this.claim(gameId)) {
+            recovered.push(gameId);
+            this.startRenewal(gameId);
+            logger.info({ gameId, instanceId: this.instanceId }, "Recovered orphaned game");
+            if (onRecovered) await onRecovered(gameId);
           }
         }
       } while (cursor !== "0");
@@ -228,33 +200,17 @@ export class GameOwnership {
    * Get all games currently owned by this instance.
    */
   async getOwnedGames(): Promise<string[]> {
-    const owned: string[] = [];
-    const pattern = "game:owner:*";
-
-    try {
-      let cursor = "0";
-      do {
-        const [newCursor, keys] = await this.redis.scan(cursor, "MATCH", pattern, "COUNT", 100);
-        cursor = newCursor;
-
-        for (const key of keys) {
-          const owner = await this.redis.get(key);
-          if (owner === this.instanceId) {
-            owned.push(key.replace("game:owner:", ""));
-          }
-        }
-      } while (cursor !== "0");
-    } catch (error) {
-      logger.error({ err: error }, "Failed to get owned games");
-    }
-
-    return owned;
+    // Every game this instance owns has a renewal timer; no keyspace SCAN needed.
+    return Promise.resolve(Array.from(this.renewIntervals.keys()));
   }
 
   /**
    * Shutdown - stop all renewals and release all owned games.
    */
   async shutdown(): Promise<void> {
+    // Capture owned games before the timers (our local ownership index) are cleared
+    const ownedGames = await this.getOwnedGames();
+
     // Stop all renewal intervals
     for (const [gameId, interval] of this.renewIntervals) {
       clearInterval(interval);
@@ -263,7 +219,6 @@ export class GameOwnership {
     this.renewIntervals.clear();
 
     // Release all owned games
-    const ownedGames = await this.getOwnedGames();
     for (const gameId of ownedGames) {
       await this.release(gameId);
     }

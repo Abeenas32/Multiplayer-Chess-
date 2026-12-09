@@ -1,15 +1,15 @@
 import { Redis } from "ioredis";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { createUser, getUserByUsername, getUserById } from "../db/repos/userRepo.js";
 import { hashPassword, verifyPassword, createAccessToken, createRefreshToken, hashRefreshToken, verifyAccessToken, REFRESH_TOKEN_TTL_SECONDS } from "../lib/crypto.js";
 import { RedisKeys } from "../redis/keys.js";
 import type { User } from "../db/schema.js";
+import { runScript } from "../redis/scripts.js";
 
-// Load Lua script for atomic refresh token rotation
-function loadRotateRefreshLua(): string {
-  // Use process.cwd() for reliable path resolution under tsx/Node
-  return readFileSync(join(process.cwd(), "src/redis/lua/rotateRefresh.lua"), "utf8");
+// Argon2 hash used to equalize login timing for unknown users; computed once.
+let dummyHashPromise: Promise<string> | null = null;
+function getDummyHash(): Promise<string> {
+  dummyHashPromise ??= hashPassword("timing-equalization-dummy");
+  return dummyHashPromise;
 }
 
 export interface AuthTokens {
@@ -22,13 +22,8 @@ export interface AuthServiceDeps {
 }
 
 export class AuthService {
-  private readonly rotateRefreshSha: string;
 
-  constructor(private readonly deps: AuthServiceDeps) {
-    // Load the Lua script and get its SHA
-    const luaScript = loadRotateRefreshLua();
-    this.rotateRefreshSha = this.deps.redis.script("LOAD", luaScript) as unknown as string;
-  }
+  constructor(private readonly deps: AuthServiceDeps) {}
 
   async registerUser(username: string, password: string): Promise<AuthTokens> {
     const existing = await getUserByUsername(username);
@@ -46,7 +41,7 @@ export class AuthService {
 
     // Constant-time check: always verify password to prevent timing attacks
     // Use a dummy hash if user doesn't exist
-    const hashToVerify = user?.passwordHash ?? await hashPassword("dummy");
+    const hashToVerify = user?.passwordHash ?? await getDummyHash();
     const valid = await verifyPassword(password, hashToVerify);
 
     if (!user || !user.passwordHash || !valid) {
@@ -82,18 +77,14 @@ export class AuthService {
     // Atomic rotation using Lua script via EVALSHA
     // KEYS: [oldKey, userRefreshSetKey, newKey]
     // ARGV: [newTokenHash, userId, TTL]
-    const result = await this.deps.redis.evalsha(
-      this.rotateRefreshSha,
-      3,
-      oldKey,
-      userRefreshSetKey,
-      newKey,
-      newTokenHash,
-      userId,
-      REFRESH_TOKEN_TTL_SECONDS.toString()
-    ) as [string, string] | null;
+    const result = await runScript<[number, string] | null>(
+      this.deps.redis,
+      "rotateRefresh",
+      [oldKey, userRefreshSetKey, newKey],
+      [newTokenHash, userId, REFRESH_TOKEN_TTL_SECONDS],
+    );
 
-    if (!result || result[0] !== "1") {
+    if (!result || Number(result[0]) !== 1) {
       const errorMsg = result?.[1] ?? "rotation_failed";
       throw new Error(errorMsg);
     }
