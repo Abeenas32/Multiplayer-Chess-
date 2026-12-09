@@ -2,22 +2,17 @@
  * Matchmaking Service - Phase 8
  * Handles queue join/leave, match finding, and player pairing using Redis + Lua.
  */
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
-import { Redis } from "ioredis";
+import type { Redis } from "ioredis";
 import { createLogger } from "../lib/logger.js";
 import { RedisKeys, TIME_CONTROL_BUCKETS, type TimeControlBucket } from "../redis/keys.js";
 import { getGameService } from "./gameService.js";
+import { getPubSub } from "../redis/pubsub.js";
+import { runScript } from "../redis/scripts.js";
+import { getRating } from "../db/repos/ratingRepo.js";
+import type { ServerQueueMatchedMessage } from "../ws/protocol.js";
 import { v4 as uuidv4 } from "uuid";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(dirname(__filename)); // src/
-
-const logger = createLogger({ level: "info" });
-
-// Load Lua script for atomic match pairing
-const MATCH_PAIR_LUA = readFileSync(join(__dirname, "redis/lua/matchPair.lua"), "utf8");
+const logger = createLogger();
 
 export interface MatchedPair {
   whiteId: string;
@@ -43,7 +38,6 @@ export interface MatchmakingServiceDeps {
 
 export class MatchmakingService {
   private readonly redis: Redis;
-  private readonly matchPairSha: string;
 
   // Rating windows per bucket (initial, expanded after 30s)
   private readonly ratingWindows: Record<TimeControlBucket, { initial: number; expanded: number }> = {
@@ -57,11 +51,13 @@ export class MatchmakingService {
 
   constructor(deps: MatchmakingServiceDeps) {
     this.redis = deps.redis;
-    this.matchPairSha = deps.redis.script("LOAD", MATCH_PAIR_LUA) as unknown as string;
   }
 
   /** Get bucket from time control */
   private getBucket(timeControl: string): TimeControlBucket {
+    if (!(TIME_CONTROL_BUCKETS as readonly string[]).includes(timeControl)) {
+      throw new Error(`Unknown time control: ${timeControl}`);
+    }
     return timeControl as TimeControlBucket;
   }
 
@@ -94,31 +90,30 @@ export class MatchmakingService {
     const playersPrefix = RedisKeys.queue(bucket) + ":players:";
 
     // Get player's current rating for this bucket
-    const rating = 1500; // Default
-    // TODO: Fetch actual rating from Redis cache or DB
-    // For now, use default - in production, load from rating service
+    const stored = await getRating(userId, bucket).catch(() => null);
+    const rating = stored?.rating ?? 1500;
 
     const now = Date.now();
     this.queueJoinTimes.set(`${bucket}:${userId}`, now);
 
-    // Add to sorted set (score = rating)
-    await this.redis.zadd(waitingKey, rating.toString(), userId);
-
-    // Store player info in hash
-    await this.redis.hset(playersPrefix + userId, {
-      userId,
-      username,
-      rating: rating.toString(),
-      queuedAt: now.toString(),
-    });
-
-    // Set TTL on player hash (5 minutes)
-    await this.redis.expire(playersPrefix + userId, 300);
+    // Player hash first, then queue entry, in one round trip
+    await this.redis
+      .multi()
+      .hset(playersPrefix + userId, {
+        userId,
+        username,
+        rating: rating.toString(),
+        queuedAt: now.toString(),
+      })
+      .expire(playersPrefix + userId, 300)
+      .zadd(waitingKey, rating.toString(), userId)
+      .exec();
 
     logger.info({ userId, username, bucket, rating }, "Player joined queue");
 
     // Try immediate match
-    await this.tryMatch(bucket);
+    const pair = await this.tryMatch(bucket);
+    if (pair) await this.notifyMatched(pair);
   }
 
   /** Leave matchmaking queue */
@@ -158,32 +153,13 @@ export class MatchmakingService {
       }
     }
 
-    // Get rating range of candidates
-    const candidates = await this.redis.zrange(waitingKey, 0, 99, "WITHSCORES");
-    if (candidates.length < 4) return null; // Need at least 2 players with scores
-
-    // Find min/max rating
-    let minRating = Infinity;
-    let maxRating = -Infinity;
-    for (let i = 1; i < candidates.length; i += 2) {
-      const ratingStr = candidates[i];
-      if (ratingStr !== undefined) {
-        const rating = parseInt(ratingStr, 10);
-        minRating = Math.min(minRating, rating);
-        maxRating = Math.max(maxRating, rating);
-      }
-    }
-
-    // Call Lua script for atomic pairing
-    const result = await this.redis.evalsha(
-      this.matchPairSha,
-      2,
-      waitingKey,
-      playersPrefix,
-      window.toString(),
-      minRating.toString(),
-      maxRating.toString(),
-    ) as [string, string, string, string, string, string] | null;
+    // Atomic pairing (the Lua script scans the whole bucket)
+    const result = await runScript<[string, string, string, string, string, string] | null>(
+      this.redis,
+      "matchPair",
+      [waitingKey, playersPrefix],
+      [window, "-inf", "+inf"],
+    );
 
     if (!result) return null;
 
@@ -231,10 +207,26 @@ export class MatchmakingService {
   }
 
   /** Notify matched players */
-  notifyMatched(pair: MatchedPair): void {
-    // This will be called by the WebSocket handler when players connect
-    // For now, the match is created and players will receive queue.matched
-    // when they join the game via game.join
+  async notifyMatched(pair: MatchedPair): Promise<void> {
+    const pubsub = getPubSub();
+    const forWhite: ServerQueueMatchedMessage = {
+      type: "queue.matched",
+      gameId: pair.gameId,
+      color: "w",
+      opponent: { id: pair.blackId, username: pair.blackUsername, rating: pair.blackRating },
+      timeControl: pair.timeControl,
+    };
+    const forBlack: ServerQueueMatchedMessage = {
+      type: "queue.matched",
+      gameId: pair.gameId,
+      color: "b",
+      opponent: { id: pair.whiteId, username: pair.whiteUsername, rating: pair.whiteRating },
+      timeControl: pair.timeControl,
+    };
+    await Promise.all([
+      pubsub.publishToUser(pair.whiteId, forWhite),
+      pubsub.publishToUser(pair.blackId, forBlack),
+    ]);
     logger.debug({ gameId: pair.gameId }, "Match notified");
   }
 
@@ -246,7 +238,7 @@ export class MatchmakingService {
         for (let i = 0; i < 10; i++) {
           const pair = await this.tryMatch(bucket);
           if (!pair) break;
-          this.notifyMatched(pair);
+          await this.notifyMatched(pair);
         }
       } catch (error) {
         logger.error({ bucket, err: error }, "Matchmaking tick error");

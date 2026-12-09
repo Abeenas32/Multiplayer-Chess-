@@ -8,7 +8,20 @@ import { RedisKeys, GAME_STATE_TTL_SECONDS } from "../redis/keys.js";
 import type { Redis } from "ioredis";
 import type { GameSnapshot } from "../domain/types.js";
 
-const logger = createLogger({ level: "info" });
+const logger = createLogger();
+
+/**
+ * Clock state that survives a process change: remaining times as of
+ * `atEpochMs` (wall clock), since monotonic timestamps are per-process.
+ */
+export interface PersistedClock {
+  whiteMs: number;
+  blackMs: number;
+  turn: "w" | "b";
+  atEpochMs: number;
+  initialMs: number;
+  incrementMs: number;
+}
 
 export interface GameRegistryDeps {
   redis: Redis;
@@ -49,11 +62,26 @@ export class GameRegistry {
     this.games.set(game.toSnapshot().id, game);
   }
 
-  /** Save game to Redis */
-  async save(game: Game): Promise<void> {
+  /** Save game (and optionally its portable clock state) to Redis in one round trip */
+  async save(game: Game, clock?: PersistedClock): Promise<void> {
     const snapshot = game.toSnapshot();
-    const key = RedisKeys.gameState(snapshot.id);
-    await this.deps.redis.set(key, JSON.stringify(snapshot), "EX", GAME_STATE_TTL_SECONDS);
+    const pipeline = this.deps.redis.pipeline();
+    pipeline.set(RedisKeys.gameState(snapshot.id), JSON.stringify(snapshot), "EX", GAME_STATE_TTL_SECONDS);
+    if (clock) {
+      pipeline.set(RedisKeys.gameClock(snapshot.id), JSON.stringify(clock), "EX", GAME_STATE_TTL_SECONDS);
+    }
+    await pipeline.exec();
+  }
+
+  /** Load the portable clock state written by save() */
+  async loadClock(gameId: string): Promise<PersistedClock | null> {
+    const data = await this.deps.redis.get(RedisKeys.gameClock(gameId));
+    if (!data) return null;
+    try {
+      return JSON.parse(data) as PersistedClock;
+    } catch {
+      return null;
+    }
   }
 
   /** Load game from Redis */

@@ -12,14 +12,17 @@ import type { ClientMessage } from "./protocol.js";
 import type { ServerMessage } from "./protocol.js";
 import type { Redis } from "ioredis";
 import type { IncomingMessage } from "http";
+import { getUserById } from "../db/repos/userRepo.js";
+import { gameService } from "../services/gameService.js";
 
-const logger = createLogger({ level: "info" });
+const logger = createLogger();
 
 /** Maximum WebSocket message size (16 KB) */
 export const WS_MAX_PAYLOAD = 16 * 1024;
 
 interface WsUser {
   userId: string;
+  username: string;
 }
 
 interface RequestWithUser extends IncomingMessage {
@@ -96,9 +99,14 @@ export class Gateway {
 
     // Verify token asynchronously
     verifyAccessToken(token)
-      .then((payload) => {
+      .then(async (payload) => {
         if (payload) {
-          typedReq.wsUser = payload;
+          const user = await getUserById(payload.userId);
+          if (!user) {
+            callback(false);
+            return;
+          }
+          typedReq.wsUser = { userId: user.id, username: user.username };
           callback(true);
         } else {
           logger.warn("WebSocket upgrade rejected: invalid token");
@@ -124,24 +132,29 @@ export class Gateway {
 
     const { userId } = user;
 
-    // Get username from Redis or use placeholder
-    // In practice, we'd fetch from DB or cache
-    const username = `user_${userId.slice(0, 8)}`;
+    const username = user.username;
+    const registry = this.deps.connectionRegistry;
 
-    // Create connection wrapper
     const connection: Connection = new Connection(socket, {
       redis: this.deps.redis,
       userId,
       username,
       send: (message: ClientMessage) => this.deps.handleClientMessage(connection, message),
-      close: (code, reason) => {
-        this.deps.connectionRegistry.unregister(userId);
-        socket.close(code, reason);
+      onClose: (conn) => {
+        const gameId = conn.getCurrentGameId();
+        registry.unregister(conn);
+        // A replacement socket for the same user will re-join; only mark
+        // the player as gone if no other socket of theirs is connected here.
+        if (gameId && !registry.has(userId)) {
+          void gameService.handlePlayerDisconnected(userId, gameId).catch((error: unknown) => {
+            logger.warn({ userId, gameId, err: error }, "Failed to record disconnect");
+          });
+        }
       },
+      onGameChange: (conn, previousGameId) => registry.moveToGame(conn, previousGameId),
     });
 
-    // Register in connection registry
-    this.deps.connectionRegistry.register(connection);
+    registry.register(connection);
 
     logger.info({ userId, username }, "WebSocket connection established");
   }

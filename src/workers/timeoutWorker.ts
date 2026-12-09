@@ -11,7 +11,7 @@ import { getGameActor } from "../services/gameActor.js";
 import { getGameService } from "../services/gameService.js";
 import { getGameOwnership } from "../services/gameOwnership.js";
 
-const logger = createLogger({ level: "info" });
+const logger = createLogger();
 
 const POLL_INTERVAL_MS = 250;
 const BATCH_SIZE = 100;
@@ -21,6 +21,7 @@ export class TimeoutWorker {
   private readonly ownership = getGameOwnership();
   private intervalId: NodeJS.Timeout | null = null;
   private running = false;
+  private polling = false;
 
   constructor(redis: Redis) {
     this.redis = redis;
@@ -52,7 +53,9 @@ export class TimeoutWorker {
 
   /** Poll for expired timeouts and process them (only for owned games) */
   private async poll(): Promise<void> {
-    if (!this.running) return;
+    // Skip a tick rather than overlap polls when Redis is slow
+    if (!this.running || this.polling) return;
+    this.polling = true;
 
     try {
       const nowMs = Date.now();
@@ -72,35 +75,26 @@ export class TimeoutWorker {
       logger.debug({ count: expiredGameIds.length }, "Processing timeouts");
 
       for (const gameId of expiredGameIds) {
-        // Check if we own this game before processing
-        const isOwner = await this.ownership.isOwner(gameId);
+        // Leave other instances' games alone; their owner (or whoever
+        // recovers them) handles the flag. Never touch their deadline.
+        if (!this.ownership.isOwnedLocally(gameId)) continue;
 
-        if (!isOwner) {
-          // Not our game - re-add to sorted set with small delay for owner to process
-          await this.redis.zadd(RedisKeys.timeouts(), (nowMs + 1000).toString(), gameId);
-          continue;
-        }
+        // ZREM returning 0 means another poll already took this entry
+        if ((await this.redis.zrem(RedisKeys.timeouts(), gameId)) === 0) continue;
 
-        // Remove from sorted set first to avoid reprocessing
-        await this.redis.zrem(RedisKeys.timeouts(), gameId);
-
-        // Delegate to GameActor for authoritative timeout handling
         try {
-          const gameActor = getGameActor();
-          await gameActor.enqueue(gameId, async () => {
-            const gameService = getGameService();
-            await gameService.handleTimeout(gameId);
-          });
+          await getGameActor().enqueue(gameId, () => getGameService().handleTimeout(gameId));
         } catch (error) {
           const err = error instanceof Error ? error : new Error(String(error));
-          logger.error({ gameId, err }, "Failed to enqueue timeout handling");
-          // Re-add to sorted set for retry if game still exists
-          // The handleTimeout will reschedule if game is still active
+          logger.error({ gameId, err }, "Timeout handling failed, retrying shortly");
+          await this.redis.zadd(RedisKeys.timeouts(), (Date.now() + 1_000).toString(), gameId);
         }
       }
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error));
       logger.error({ err }, "Timeout worker poll error");
+    } finally {
+      this.polling = false;
     }
   }
 

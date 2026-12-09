@@ -7,7 +7,7 @@ import type { ClientGameDrawAcceptMessage } from "../protocol.js";
 import { createLogger } from "../../lib/logger.js";
 import { gameService } from "../../services/gameService.js";
 
-const logger = createLogger({ level: "info" });
+const logger = createLogger();
 
 export async function handleGameDrawAccept(
   connection: Connection,
@@ -15,14 +15,14 @@ export async function handleGameDrawAccept(
 ): Promise<void> {
   const userId = connection.getUserId();
 
-  logger.info({ userId, gameId: message.gameId }, "Draw acceptance received");
+  logger.debug({ userId, gameId: message.gameId }, "Draw acceptance received");
 
   try {
     const result = await gameService.handleDrawAccept(userId, message.gameId);
-
-    if (!result) {
-      // Error already handled by gameService
-      return;
+    if (!result.ok) {
+      // Rejected by the rules (illegal move, stale ply, wrong turn, ...):
+      // tell the sender so the client can roll back optimistic UI.
+      connection.sendError(result.code, result.message);
     }
   } catch (error) {
     logger.error({ userId, gameId: message.gameId, err: error }, "Failed to handle draw acceptance");
