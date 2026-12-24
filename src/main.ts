@@ -21,6 +21,7 @@ import { createRatingService } from "./services/ratingService.js";
 import { createGameOwnership } from "./services/gameOwnership.js";
 import { createPubSub } from "./redis/pubsub.js";
 import { audit } from "./lib/audit.js";
+import { createRateLimiter } from "./lib/rateLimiter.js";
 import type { ServerMessage } from "./ws/protocol.js";
 import { handleAuth } from "./ws/handlers/auth.js";
 import { handleQueueJoin } from "./ws/handlers/queueJoin.js";
@@ -105,7 +106,10 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
   const instanceId = env.INSTANCE_ID ?? `standalone-${process.pid}`;
   logger.info({ instanceId }, "Starting server instance");
 
-  // HTTP app (also initializes the rate limiter, metrics and /metrics)
+  // Every WebSocket message needs the limiter; without it the first one crashes the process
+  createRateLimiter(redis);
+
+  // HTTP app
   const app = createHttpApp({ redis });
   const httpServer = createServer(app);
 
