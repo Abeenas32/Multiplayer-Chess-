@@ -128,6 +128,11 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
   const gateway = createGateway(httpServer, {
     redis,
     connectionRegistry,
+    onUserConnected: (userId) => {
+      pubsub.publishControl({ type: "user.connected", instanceId, userId }).catch((error: unknown) => {
+        logger.warn({ userId, err: error }, "Failed to announce connection");
+      });
+    },
     handleClientMessage: async (connection, message) => {
       try {
         switch (message.type) {
@@ -198,6 +203,10 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
 
   pubsub.onControl(async (msg) => {
     if (msg.instanceId === instanceId) return;
+    if (msg.type === "user.connected") {
+      if (msg.userId) connectionRegistry.get(msg.userId)?.closeReplaced();
+      return;
+    }
     if (msg.type === "instance.shutdown" || msg.type === "ownership.recover") {
       logger.info({ from: msg.instanceId, type: msg.type }, "Recovery requested by peer");
       await gameOwnership.recoverOrphaned(resubscribe);
@@ -255,18 +264,20 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
     getMatchmakerWorker().stop();
     getAbandonmentWorker().stop();
 
-    // 3. Tell peers to take over our games right away
-    await pubsub.notifyShutdown(await gameOwnership.getOwnedGames()).catch(() => {});
-
-    // 4. Close WebSockets. Upgraded sockets keep httpServer.close() pending,
+    // 3. Close WebSockets. Upgraded sockets keep httpServer.close() pending,
     //    so this must happen before we wait for the HTTP server.
     await gateway.shutdown();
     await httpClosed;
 
     gameActor.clear();
     gameRegistry.clear();
-    await pubsub.shutdown();
+
+    // 4. Hand our games over. Release first: peers skip games that still have
+    //    an owner, and would then only find them at their next orphan scan.
+    const ownedGames = await gameOwnership.getOwnedGames();
     await gameOwnership.shutdown();
+    await pubsub.notifyShutdown(ownedGames).catch(() => {});
+    await pubsub.shutdown();
     await redis.quit();
     await closePool();
     clearTimeout(timer);

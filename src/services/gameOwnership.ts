@@ -19,6 +19,7 @@ export class GameOwnership {
   private readonly redis: Redis;
   private readonly instanceId: string;
   private readonly renewIntervals = new Map<string, NodeJS.Timeout>();
+  private lostHandler: ((gameId: string) => void) | null = null;
   private readonly RENEW_INTERVAL_MS = 10_000; // Renew every 10s (TTL is 30s)
 
   constructor(deps: GameOwnershipDeps) {
@@ -119,6 +120,11 @@ export class GameOwnership {
     }
   }
 
+  /** Called when another instance may own the game now, so local state is stale. */
+  onLost(handler: (gameId: string) => void): void {
+    this.lostHandler = handler;
+  }
+
   /**
    * Start automatic renewal for a game.
    * Should be called after successfully claiming ownership.
@@ -131,6 +137,7 @@ export class GameOwnership {
         if (!success) {
           logger.warn({ gameId, instanceId: this.instanceId }, "Lost game ownership during renewal");
           this.stopRenewal(gameId);
+          this.lostHandler?.(gameId);
           // Game will be recovered by another instance
         }
       });
