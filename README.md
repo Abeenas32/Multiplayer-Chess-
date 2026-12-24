@@ -234,6 +234,16 @@ curl http://localhost:3000/health
 
 Press `Ctrl+C` to stop it. Shutdown is graceful: it stops taking connections, stops the workers, tells the other instances to take over its games, closes the sockets, then closes Redis and Postgres. If that takes more than 30 seconds the process exits anyway.
 
+### 6. Run the web client
+
+The browser app is a separate package in [`web/`](web/README.md):
+
+```bash
+cd web
+npm install
+npm run dev
+```
+
 ### Optional: demo data and a bot
 
 ```powershell
