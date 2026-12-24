@@ -1,151 +1,105 @@
-# Horizontal scaling docker-compose with Nginx load balancer
-# Run: docker-compose -f docker-compose.yml -f docker-compose.scale.yml up --build -d
+# Production: three app instances behind Nginx, which also serves the web client.
+# Complete on its own; don't combine it with docker-compose.yml. Needs the
+# variables in .env.production.example:
+#   docker compose --env-file .env.production -f docker-compose.scale.yml up --build -d
+name: chess-prod
+
+x-app: &app
+  image: ${BACKEND_IMAGE:-chess-backend:local}
+  build: .
+  environment: &app-env
+    LOG_LEVEL: ${LOG_LEVEL:-info}
+    DATABASE_URL: postgres://chess:${POSTGRES_PASSWORD:?}@postgres:5432/chess
+    REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379
+    JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:?}
+    JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:?}
+    ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?}
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+    redis:
+      condition: service_healthy
+  # Shutdown hands games over to the other instances and may take 30s
+  stop_grace_period: 35s
+  restart: unless-stopped
+  deploy:
+    resources:
+      limits:
+        memory: 512M
 
 services:
-  nginx:
-    image: nginx:alpine
+  web:
+    image: ${WEB_IMAGE:-chess-web:local}
+    build:
+      context: .
+      dockerfile: web/Dockerfile
     ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - "${HTTP_PORT:-80}:80"
     depends_on:
-      - app-1
-      - app-2
-      - app-3
-    healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost/nginx_status"]
-      interval: 10s
-      timeout: 5s
-      retries: 3
+      app-1:
+        condition: service_healthy
+      app-2:
+        condition: service_healthy
+      app-3:
+        condition: service_healthy
     restart: unless-stopped
 
   app-1:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    <<: *app
     environment:
-      NODE_ENV: production
-      HOST: 0.0.0.0
-      PORT: 3000
-      LOG_LEVEL: info
-      DATABASE_URL: postgres://chess:chess@postgres:5432/chess
-      REDIS_URL: redis://redis:6379
-      JWT_PRIVATE_KEY: "ENJxnN3c8oPgXGEZ47zDqeKDs4d7K4bq"
-      JWT_PUBLIC_KEY: "ENJxnN3c8oPgXGEZ47zDqeKDs4d7K4bq"
-      ALLOWED_ORIGINS: "*"
-      INSTANCE_ID: "app-1"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3000/ready"]
-      interval: 10s
-      timeout: 3s
-      retries: 3
-      start_period: 10s
-    restart: unless-stopped
-    deploy:
-      resources:
-        limits:
-          memory: 512M
-        reservations:
-          memory: 256M
+      <<: *app-env
+      INSTANCE_ID: app-1
 
   app-2:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    <<: *app
     environment:
-      NODE_ENV: production
-      HOST: 0.0.0.0
-      PORT: 3000
-      LOG_LEVEL: info
-      DATABASE_URL: postgres://chess:chess@postgres:5432/chess
-      REDIS_URL: redis://redis:6379
-      JWT_PRIVATE_KEY: "ENJxnN3c8oPgXGEZ47zDqeKDs4d7K4bq"
-      JWT_PUBLIC_KEY: "ENJxnN3c8oPgXGEZ47zDqeKDs4d7K4bq"
-      ALLOWED_ORIGINS: "*"
-      INSTANCE_ID: "app-2"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3000/ready"]
-      interval: 10s
-      timeout: 3s
-      retries: 3
-      start_period: 10s
-    restart: unless-stopped
-    deploy:
-      resources:
-        limits:
-          memory: 512M
-        reservations:
-          memory: 256M
+      <<: *app-env
+      INSTANCE_ID: app-2
 
   app-3:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    <<: *app
     environment:
-      NODE_ENV: production
-      HOST: 0.0.0.0
-      PORT: 3000
-      LOG_LEVEL: info
-      DATABASE_URL: postgres://chess:chess@postgres:5432/chess
-      REDIS_URL: redis://redis:6379
-      JWT_PRIVATE_KEY: "ENJxnN3c8oPgXGEZ47zDqeKDs4d7K4bq"
-      JWT_PUBLIC_KEY: "ENJxnN3c8oPgXGEZ47zDqeKDs4d7K4bq"
-      ALLOWED_ORIGINS: "*"
-      INSTANCE_ID: "app-3"
+      <<: *app-env
+      INSTANCE_ID: app-3
+
+  migrate:
+    image: ${BACKEND_IMAGE:-chess-backend:local}
+    build: .
+    command: ["node", "dist/db/migrate.js"]
+    environment:
+      DATABASE_URL: postgres://chess:${POSTGRES_PASSWORD:?}@postgres:5432/chess
+    healthcheck:
+      disable: true
     depends_on:
       postgres:
         condition: service_healthy
-      redis:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3000/ready"]
-      interval: 10s
-      timeout: 3s
-      retries: 3
-      start_period: 10s
-    restart: unless-stopped
-    deploy:
-      resources:
-        limits:
-          memory: 512M
-        reservations:
-          memory: 256M
 
-  # Shared services (same as docker-compose.yml)
+  # No published ports: only the containers above can reach the data stores
   postgres:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: chess
-      POSTGRES_PASSWORD: chess
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
       POSTGRES_DB: chess
-    ports:
-      - "5432:5432"
     volumes:
       - chess_pg:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U chess -d chess"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U chess -d chess"]
       interval: 5s
       timeout: 5s
       retries: 10
     restart: unless-stopped
 
+  # Live games are kept here, so they are written to disk too
   redis:
     image: redis:7-alpine
-    ports:
-      - "6379:6379"
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?}"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?}
+    volumes:
+      - chess_redis:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -153,3 +107,4 @@ services:
 
 volumes:
   chess_pg:
+  chess_redis:

@@ -1,3 +1,4 @@
+# Local development. For production see docker-compose.scale.yml.
 services:
   postgres:
     image: postgres:16-alpine
@@ -6,7 +7,7 @@ services:
       POSTGRES_PASSWORD: chess
       POSTGRES_DB: chess
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - chess_pg:/var/lib/postgresql/data
     healthcheck:
@@ -18,7 +19,7 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -30,7 +31,7 @@ services:
       context: .
       dockerfile: Dockerfile
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       NODE_ENV: production
       HOST: 0.0.0.0
@@ -38,16 +39,16 @@ services:
       LOG_LEVEL: info
       DATABASE_URL: postgres://chess:chess@postgres:5432/chess
       REDIS_URL: redis://redis:6379
-      JWT_PRIVATE_KEY: "ENJxnN3c8oPgXGEZ47zDqeKDs4d7K4bq"
-      JWT_PUBLIC_KEY: "ENJxnN3c8oPgXGEZ47zDqeKDs4d7K4bq"
-      ALLOWED_ORIGINS: "*"
+      JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:?copy .env.example to .env and add keys}
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:?copy .env.example to .env and add keys}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173}
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3000/ready"]
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/ready"]
       interval: 10s
       timeout: 3s
       retries: 3
