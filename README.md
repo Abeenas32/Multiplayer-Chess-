@@ -482,6 +482,20 @@ To check takeover on a running stack, `node test/scale/failover.mjs` crashes and
 - **`.github/workflows/ci.yml`:** runs on pull requests to `master` and before every deploy: typecheck, lint, tests against Postgres 16 and Redis 7, a build check, and the web client's own checks.
 - **`.github/workflows/deploy.yml`:** on every push to `master`, runs CI and pushes both images to GHCR. The server is only touched when the repository variable `DEPLOY_ENABLED` is `true`.
 
+### Render and Vercel
+
+Render runs the backend, Postgres and Redis from `render.yaml`. Vercel serves the web client from `vercel.json`. Both provide HTTPS.
+
+1. **Render:** New > Blueprint, and pick this repository. Paste the two keys printed by `node scripts/generate-keys.mjs`. For `ALLOWED_ORIGINS` enter `https://example.com` for now. Note the backend's address once it is live.
+2. **Vercel:** Add New > Project, and import this repository with the root directory left as it is. Add the environment variable `VITE_API_URL` with the Render address, for example `https://chess-backend.onrender.com`.
+3. **Render:** set `ALLOWED_ORIGINS` on `chess-backend` to the Vercel address, for example `https://my-chess.vercel.app`. No slash at the end.
+
+`VITE_API_URL` is built into the client, so redeploy on Vercel after changing it. Vercel preview addresses can't connect unless they are added to `ALLOWED_ORIGINS`.
+
+On Render's free plans the backend sleeps after 15 minutes without traffic and takes about a minute to wake, Redis keeps nothing across a restart (live games are lost), and Postgres expires after 30 days.
+
+### Your own server
+
 To turn deployment on:
 
 1. On the server, install Docker with Compose and create a folder containing a filled-in `.env.production`. `node scripts/generate-keys.mjs` prints the JWT keys.

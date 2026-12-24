@@ -13,6 +13,8 @@ const envSchema = z.strictObject({
   JWT_PUBLIC_KEY: z.string().min(1),
   ALLOWED_ORIGINS: z.string().optional(),
   INSTANCE_ID: z.string().optional(),
+  // Set only if the proxy in front always overwrites this header; clients can fake it otherwise
+  CLIENT_IP_HEADER: z.string().optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -34,6 +36,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     JWT_PUBLIC_KEY: source.JWT_PUBLIC_KEY,
     ALLOWED_ORIGINS: source.ALLOWED_ORIGINS,
     INSTANCE_ID: source.INSTANCE_ID,
+    CLIENT_IP_HEADER: source.CLIENT_IP_HEADER,
   };
 
   const parsed = envSchema.safeParse(candidate);

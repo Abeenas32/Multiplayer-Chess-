@@ -1,0 +1,48 @@
+# Render Blueprint: the backend, Postgres and Redis. The web client is on Vercel
+# (vercel.json). See "Render and Vercel" in README.md.
+services:
+  - type: web
+    name: chess-backend
+    runtime: docker
+    region: singapore # can't be changed later; keep all three in one region
+    plan: free
+    autoDeployTrigger: checksPass
+    healthCheckPath: /ready
+    # The free plan has no pre-deploy step, so migrate right before starting
+    dockerCommand: /bin/sh -c "node dist/db/migrate.js && exec node dist/main.js"
+    envVars:
+      - key: PORT
+        value: "3000"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: chess-postgres
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: chess-redis
+          property: connectionString
+      # Render is behind Cloudflare, which always sets this header itself
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip
+      # Render asks for these when the Blueprint is created
+      - key: JWT_PRIVATE_KEY
+        sync: false
+      - key: JWT_PUBLIC_KEY
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+
+  - type: keyvalue
+    name: chess-redis
+    region: singapore
+    plan: free
+    maxmemoryPolicy: noeviction # live games must never be evicted
+    ipAllowList: [] # private network only
+
+databases:
+  - name: chess-postgres
+    region: singapore
+    plan: free
+    postgresMajorVersion: "16"
+    ipAllowList: []

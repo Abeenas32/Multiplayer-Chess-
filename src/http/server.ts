@@ -35,6 +35,14 @@ export function createHttpApp(deps: HttpServerDeps): Express {
 
   // Trust proxy for rate limiting and secure cookies behind reverse proxy (nginx)
   app.set("trust proxy", 1);
+  const ipHeader = env.CLIENT_IP_HEADER;
+  if (ipHeader) {
+    app.use((req: Request, _res: Response, next: NextFunction) => {
+      const ip = req.get(ipHeader);
+      if (ip) Object.defineProperty(req, "ip", { value: ip, configurable: true });
+      next();
+    });
+  }
 
   // Security headers
   app.use(helmet({
