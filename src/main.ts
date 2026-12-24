@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import express, { type Express, type Request, type Response } from "express";
@@ -103,7 +104,9 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
   if ((await redis.ping()) !== "PONG") throw new Error("Redis unavailable: ping failed");
   logger.info("Redis connection verified");
 
-  const instanceId = env.INSTANCE_ID ?? `standalone-${process.pid}`;
+  // Must be unique: two instances sharing an id would both think they own a game.
+  // The pid isn't, since it is the same in every container.
+  const instanceId = env.INSTANCE_ID ?? `standalone-${randomUUID()}`;
   logger.info({ instanceId }, "Starting server instance");
 
   // Every WebSocket message needs the limiter; without it the first one crashes the process

@@ -1,8 +1,9 @@
-export const API_URL: string = import.meta.env.VITE_API_URL ?? "/api";
+export const API_URL: string = (import.meta.env.VITE_API_URL ?? "/api").replace(/\/+$/, "");
 
+/** On another host the backend serves both; on ours a proxy maps /api and /ws. */
 export const WS_URL: string =
   import.meta.env.VITE_WS_URL ??
-  `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
+  (API_URL.startsWith("http") ? `${API_URL}/ws` : `${location.origin}/ws`).replace(/^http/, "ws");
 
 export class ApiError extends Error {
   constructor(

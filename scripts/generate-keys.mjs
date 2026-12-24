@@ -6,6 +6,6 @@ const { privateKey, publicKey } = generateKeyPairSync("rsa", {
   privateKeyEncoding: { type: "pkcs8", format: "pem" },
   publicKeyEncoding: { type: "spki", format: "pem" },
 });
-const line = (pem) => `'${pem.trim().replaceAll("\n", "\\n")}'`;
+const line = (pem) => pem.trim().replaceAll("\n", "\\n");
 console.log(`JWT_PRIVATE_KEY=${line(privateKey)}`);
 console.log(`JWT_PUBLIC_KEY=${line(publicKey)}`);
