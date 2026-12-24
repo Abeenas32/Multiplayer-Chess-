@@ -1,10 +1,10 @@
 name: CI
 
+# Pushes to master run this through deploy.yml, which ships only if it passes.
 on:
-  push:
-    branches: [main]
   pull_request:
-    branches: [main]
+    branches: [master]
+  workflow_call:
 
 env:
   NODE_VERSION: "22"
@@ -123,7 +123,35 @@ jobs:
 
       - name: Verify build output
         run: |
-          test -f dist/main.js || (echo "dist/main.js missing" && exit 1)
-          test -d dist/src || (echo "dist/src missing" && exit 1)
-          test -d dist/redis/lua || (echo "dist/redis/lua missing" && exit 1)
-          test -d dist/db/migrations || (echo "dist/db/migrations missing" && exit 1)
+          test -f dist/main.js
+          test -f dist/db/migrate.js
+          test -f dist/redis/lua/matchPair.lua
+
+  web:
+    name: Web client
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+
+      # The client imports the server's message types, which need zod
+      - name: Install dependencies
+        run: npm ci && npm ci --prefix web
+
+      - name: Lint
+        run: npm run lint --prefix web
+
+      - name: Test
+        run: npm test --prefix web
+
+      - name: Typecheck and build
+        run: npm run build --prefix web

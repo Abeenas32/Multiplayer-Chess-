@@ -1,31 +1,51 @@
 name: Deploy
 
+# Every push to master is tested and built into images. The images go to your
+# server only when the repository variable DEPLOY_ENABLED is "true".
+# See "Deployment and CI" in README.md.
 on:
   push:
-    branches: [main]
+    branches: [master]
   workflow_dispatch:
 
-env:
-  REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
-  DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-  DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
-  DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-  DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
-  build-and-push:
-    name: Build and Push Multi-arch Image
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
+  images:
+    name: Build ${{ matrix.name }} image
+    needs: ci
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
-    outputs:
-      image-tag: ${{ steps.meta.outputs.tags }}
-      image-digest: ${{ steps.build.outputs.digest }}
+    strategy:
+      matrix:
+        include:
+          - name: chess-backend
+            file: Dockerfile
+          - name: chess-web
+            file: web/Dockerfile
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      # Image names must be lowercase
+      - name: Name the image
+        id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.name }}" >> "$GITHUB_OUTPUT"
+
+      # Needed to build the arm64 image on an amd64 runner
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -33,37 +53,34 @@ jobs:
       - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
-          registry: ${{ env.REGISTRY }}
+          registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          tags: |
-            type=ref,event=branch
-            type=sha,prefix=
-            type=raw,value=latest,enable={{is_default_branch}}
-
       - name: Build and push
-        id: build
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v6
         with:
           context: .
+          file: ${{ matrix.file }}
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
           platforms: linux/amd64,linux/arm64
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          tags: |
+            ${{ steps.name.outputs.image }}:${{ github.sha }}
+            ${{ steps.name.outputs.image }}:latest
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
   deploy:
-    name: Deploy to VPS
-    needs: build-and-push
+    name: Deploy to server
+    needs: images
+    if: vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: read
+    env:
+      TARGET: ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}
+      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -71,111 +88,31 @@ jobs:
       - name: Install SSH key
         uses: webfactory/ssh-agent@v0.9.0
         with:
-          ssh-private-key: ${{ env.DEPLOY_SSH_KEY }}
+          ssh-private-key: ${{ secrets.DEPLOY_SSH_KEY }}
 
       - name: Add SSH known hosts
+        run: ssh-keyscan -H "${{ secrets.DEPLOY_HOST }}" >> ~/.ssh/known_hosts
+
+      - name: Copy the compose file
+        run: scp docker-compose.scale.yml "$TARGET:$DEPLOY_PATH/"
+
+      - name: Log the server in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | ssh "$TARGET" docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      # The heredoc is unquoted on purpose: the values are filled in here.
+      # Compose applies migrations before starting the apps. --wait fails the
+      # job if any service does not become healthy.
+      - name: Start this version
         run: |
-          ssh-keyscan -H ${{ env.DEPLOY_HOST }} >> ~/.ssh/known_hosts
-
-      - name: Pull and deploy
-        run: |
-          ssh ${{ env.DEPLOY_USER }}@${{ env.DEPLOY_HOST }} << 'EOF'
-            cd ${{ env.DEPLOY_PATH }}
-            docker-compose -f docker-compose.yml -f docker-compose.scale.yml pull
-            docker-compose -f docker-compose.yml -f docker-compose.scale.yml up -d --remove-orphans
-          EOF
-
-      - name: Wait for services to be healthy
-        run: |
-          ssh ${{ env.DEPLOY_USER }}@${{ env.DEPLOY_HOST }} << 'EOF'
-            cd ${{ env.DEPLOY_PATH }}
-            # Wait for all app instances to be healthy
-            for i in {1..30}; do
-              if docker-compose -f docker-compose.yml -f docker-compose.scale.yml ps | grep -q "unhealthy"; then
-                echo "Waiting for services to become healthy... ($i/30)"
-                sleep 10
-              else
-                echo "All services healthy"
-                break
-              fi
-            done
-          EOF
-
-  migrate:
-    name: Run Migrations
-    needs: deploy
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
-    steps:
-      - name: Install SSH key
-        uses: webfactory/ssh-agent@v0.9.0
-        with:
-          ssh-private-key: ${{ env.DEPLOY_SSH_KEY }}
-
-      - name: Add SSH known hosts
-        run: |
-          ssh-keyscan -H ${{ env.DEPLOY_HOST }} >> ~/.ssh/known_hosts
-
-      - name: Run database migrations
-        run: |
-          ssh ${{ env.DEPLOY_USER }}@${{ env.DEPLOY_HOST }} << 'EOF'
-            cd ${{ env.DEPLOY_PATH }}
-            # Run migrations in the app-1 container
-            docker-compose -f docker-compose.yml -f docker-compose.scale.yml exec -T app-1 npx drizzle-kit migrate
-          EOF
-
-  health-check:
-    name: Health Check
-    needs: migrate
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
-    steps:
-      - name: Install SSH key
-        uses: webfactory/ssh-agent@v0.9.0
-        with:
-          ssh-private-key: ${{ env.DEPLOY_SSH_KEY }}
-
-      - name: Add SSH known hosts
-        run: |
-          ssh-keyscan -H ${{ env.DEPLOY_HOST }} >> ~/.ssh/known_hosts
-
-      - name: Verify readiness endpoints
-        run: |
-          ssh ${{ env.DEPLOY_USER }}@${{ env.DEPLOY_HOST }} << 'EOF'
-            cd ${{ env.DEPLOY_PATH }}
-            # Check each app instance's /ready endpoint
-            for instance in app-1 app-2 app-3; do
-              echo "Checking $instance..."
-              for i in {1..20}; do
-                if docker-compose -f docker-compose.yml -f docker-compose.scale.yml exec -T $instance wget -q --spider http://localhost:3000/ready; then
-                  echo "$instance is ready"
-                  break
-                fi
-                echo "Waiting for $instance to be ready... ($i/20)"
-                sleep 5
-              done
-            done
-          EOF
-
-  seed-demo:
-    name: Seed Demo Data
-    needs: health-check
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
-    steps:
-      - name: Install SSH key
-        uses: webfactory/ssh-agent@v0.9.0
-        with:
-          ssh-private-key: ${{ env.DEPLOY_SSH_KEY }}
-
-      - name: Add SSH known hosts
-        run: |
-          ssh-keyscan -H ${{ env.DEPLOY_HOST }} >> ~/.ssh/known_hosts
-
-      - name: Run seed script
-        run: |
-          ssh ${{ env.DEPLOY_USER }}@${{ env.DEPLOY_HOST }} << 'EOF'
-            cd ${{ env.DEPLOY_PATH }}
-            # Run seed script in app-1 container
-            docker-compose -f docker-compose.yml -f docker-compose.scale.yml exec -T app-1 npx tsx scripts/seed.ts
+          registry="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
+          # shellcheck disable=SC2087
+          ssh "$TARGET" bash -s <<EOF
+          set -euo pipefail
+          cd "$DEPLOY_PATH"
+          export BACKEND_IMAGE="$registry/chess-backend:$GITHUB_SHA"
+          export WEB_IMAGE="$registry/chess-web:$GITHUB_SHA"
+          compose() { docker compose --env-file .env.production -f docker-compose.scale.yml "\$@" </dev/null; }
+          compose pull
+          compose up -d --no-build --remove-orphans --wait --wait-timeout 180
+          docker logout ghcr.io
           EOF
