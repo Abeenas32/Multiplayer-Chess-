@@ -446,19 +446,21 @@ Settings already chosen with performance in mind (not yet measured): one `chess.
 ## Scaling to several instances
 
 ```powershell
-docker compose -f docker-compose.yml -f docker-compose.scale.yml up --build -d
+Copy-Item .env.production.example .env.production   # then fill it in
+docker compose --env-file .env.production -f docker-compose.scale.yml up --build -d
 ```
 
-This starts three app instances (`app-1`, `app-2`, `app-3`) behind Nginx on port 80. Nginx passes WebSocket upgrades through on `/ws`.
+This applies the migrations, then starts three app instances (`app-1`, `app-2`, `app-3`) behind Nginx on port 80. Nginx serves the web client at `/`, the REST API at `/api/` and WebSockets at `/ws`. Postgres and Redis publish no ports. `docker-compose.scale.yml` is complete on its own: don't combine it with `docker-compose.yml`, which is for local development.
 
 How the instances cooperate:
 
 - **Ownership.** The instance that creates a game claims `game:owner:{gameId}` with a 30s TTL and renews it every 10s. Only the owner changes the game.
 - **Forwarding commands.** If a player is connected to a different instance, that instance publishes the command on `game:cmd:{gameId}`. The owner runs it through its `GameActor` and replies on `game:cmd:{gameId}:reply:{commandId}`.
 - **Sending events.** The owner publishes events on `game:events:{gameId}`. Every instance passes them to its own sockets for that game.
-- **Takeover.** When an instance shuts down cleanly it tells the others at once. If it crashes, its ownership key expires and another instance picks up the game at its next orphan scan (every 10s), rebuilding it from the Redis snapshot and setting its timeout again.
+- **One socket per player.** A new connection is announced to every instance, so an older socket on another instance is closed.
+- **Takeover.** When an instance shuts down cleanly it releases its games and tells the others at once. If it crashes, its ownership key expires and another instance picks up the game at its next orphan scan (every 10s), rebuilding it from the Redis snapshot and setting its timeout again.
 
-> The compose files contain placeholder JWT keys. Because tokens use RS256, replace them with a real PEM key pair before using these files.
+To check takeover on a running stack, `node test/scale/failover.mjs` crashes and then stops the instance that owns a live game. In one run on a development laptop, play resumed 36.0s after a crash (the lock has to expire first) and 3.3s after a clean stop.
 
 ---
 
@@ -476,8 +478,17 @@ How the instances cooperate:
 ## Deployment and CI
 
 - **Dockerfile:** a multi-stage build on `node:22-alpine`. The final image runs as a non-root user (`chess`, uid 1001), uses `dumb-init` so signals reach Node, and has a health check on `/ready`.
-- **`.github/workflows/ci.yml`:** typecheck, lint, tests against Postgres 16 and Redis 7 service containers, and a build check.
-- **`.github/workflows/deploy.yml`:** builds a multi-arch image, pushes it to GHCR and deploys over SSH. It needs the secrets `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY` and `DEPLOY_PATH`.
+- **`web/Dockerfile`:** builds the web client into an Nginx image that uses `nginx.conf`.
+- **`.github/workflows/ci.yml`:** runs on pull requests to `master` and before every deploy: typecheck, lint, tests against Postgres 16 and Redis 7, a build check, and the web client's own checks.
+- **`.github/workflows/deploy.yml`:** on every push to `master`, runs CI and pushes both images to GHCR. The server is only touched when the repository variable `DEPLOY_ENABLED` is `true`.
+
+To turn deployment on:
+
+1. On the server, install Docker with Compose and create a folder containing a filled-in `.env.production`. `node scripts/generate-keys.mjs` prints the JWT keys.
+2. In the GitHub repository settings, add the secrets `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY` and `DEPLOY_PATH` (that folder).
+3. Add the variable `DEPLOY_ENABLED` with the value `true`.
+
+**HTTPS is not included.** Nginx listens on plain HTTP, so put a TLS proxy or a service such as Cloudflare in front of it before real players sign in, and set `ALLOWED_ORIGINS` to the `https://` address. The demo users in `scripts/seed.ts` have public passwords, so never seed a public server.
 
 ---
 
@@ -504,8 +515,8 @@ test/
 ├── unit/                       pure and isolated tests
 └── integration/                HTTP and Postgres tests
 scripts/seed.ts                 demo users and demo bot
-docker-compose.yml              Postgres, Redis and the app
-docker-compose.scale.yml        3 instances behind Nginx
+docker-compose.yml              local Postgres, Redis and app
+docker-compose.scale.yml        production: 3 instances, Nginx, web client
 nginx.conf                      load balancer and WebSocket upgrade
 ```
 
