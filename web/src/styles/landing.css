@@ -1,0 +1,397 @@
+.landing {
+  overflow-x: clip;
+}
+
+.landing h2 {
+  font-size: var(--text-3xl);
+  font-stretch: var(--wide);
+  letter-spacing: -0.02em;
+}
+
+.landing section {
+  scroll-margin-top: 72px;
+}
+
+.navbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  height: 72px;
+  padding: 0 var(--gutter);
+  background: var(--bg);
+}
+
+.navbar-links {
+  display: flex;
+  gap: 2rem;
+}
+
+.navbar-links a {
+  color: var(--muted);
+  line-height: 44px;
+  text-decoration: none;
+  transition: color 0.15s;
+}
+
+.navbar-links a:hover {
+  color: var(--text);
+}
+
+.navbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.navbar-menu {
+  display: none;
+}
+
+/* The board runs off the right edge, as if you'd sat down beside it. */
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  align-items: center;
+  gap: clamp(2rem, 5vw, 5rem);
+  min-height: min(calc(100dvh - 72px), 860px);
+  padding-left: var(--gutter);
+}
+
+.hero-copy {
+  display: grid;
+  gap: 1.5rem;
+  padding-block: 2rem;
+}
+
+.hero h1 {
+  font-size: var(--text-hero);
+  font-stretch: 122%;
+  font-weight: 640;
+  letter-spacing: -0.035em;
+  line-height: 0.98;
+}
+
+.hero-copy p {
+  max-width: 34rem;
+  color: var(--muted);
+  font-size: clamp(1.125rem, 1.5vw, 1.3rem);
+}
+
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.hero-board {
+  position: relative;
+  width: min(calc(100% + 7vw), calc(100dvh - 72px + 4vw), 860px);
+  justify-self: start;
+}
+
+/* One lamp, high on the left. */
+.hero-board .board::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: radial-gradient(circle at 22% 12%, rgb(255 255 255 / 0.2), rgb(10 14 11 / 0.5) 92%);
+  pointer-events: none;
+}
+
+.board-deal .piece-svg {
+  animation: deal 0.5s var(--ease) both;
+  animation-delay: calc(0.15s + var(--i) * 22ms);
+}
+
+.hero-chip {
+  position: absolute;
+  top: 43%;
+  left: clamp(-7.5rem, -6vw, -2rem);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 9.5rem;
+  padding: 0.7rem 1rem;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.hero-move {
+  animation: fade 0.25s;
+}
+
+.hero-board figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.35rem 7vw 0.35rem 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.features,
+.how,
+.preview {
+  padding: clamp(4rem, 9vw, 8rem) var(--gutter) 0;
+}
+
+.features {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.4fr);
+  gap: 3rem;
+}
+
+.features > h2 {
+  position: sticky;
+  top: 104px;
+  align-self: start;
+}
+
+.features ul {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2.5rem 3rem;
+}
+
+.features li {
+  display: flex;
+  gap: 1rem;
+}
+
+.features li svg {
+  flex: none;
+  margin-top: 0.1rem;
+  color: var(--accent);
+}
+
+.landing h3 {
+  font-size: var(--text-lg);
+}
+
+.features h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.features li p,
+.steps p,
+.preview-head p,
+.cta p {
+  color: var(--muted);
+}
+
+.features li p {
+  margin-top: 0.3rem;
+}
+
+.tag {
+  padding: 0.1rem 0.5rem;
+  border: 1px solid var(--warn);
+  border-radius: 4px;
+  color: var(--warn);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(1.5rem, 3vw, 3rem);
+  margin-top: 3rem;
+}
+
+.step-art {
+  display: grid;
+  place-items: center;
+  height: 260px;
+  margin-bottom: 1.25rem;
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.step-art .mini-board {
+  width: 200px;
+}
+
+.steps > li > p {
+  margin-top: 0.4rem;
+}
+
+.step-moves li {
+  display: grid;
+  grid-template-columns: 2.5rem 5rem 5rem;
+  font-size: var(--text-lg);
+  line-height: 2.4;
+}
+
+.step-moves li > :first-child {
+  color: var(--muted);
+}
+
+.step-moves li:last-child > :nth-child(2) {
+  color: var(--accent-strong);
+  font-weight: 650;
+}
+
+.preview-head {
+  display: grid;
+  gap: 0.75rem;
+  max-width: 44rem;
+  margin-bottom: 2.5rem;
+}
+
+.preview .game {
+  --board: min(100%, 640px, calc(100dvh - 13rem));
+  max-width: 1080px;
+  margin-inline: auto;
+}
+
+.cta {
+  display: grid;
+  justify-items: center;
+  gap: 1.25rem;
+  padding-top: clamp(5rem, 11vw, 10rem);
+  text-align: center;
+}
+
+.cta h2,
+.cta p {
+  padding-inline: var(--gutter);
+}
+
+.back-rank {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  width: 100%;
+  margin-top: 2rem;
+}
+
+.back-rank span {
+  aspect-ratio: 1;
+  background: #6f8270;
+}
+
+.back-rank span:nth-child(even) {
+  background: #c5ccc1;
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+  padding: 1.5rem var(--gutter);
+}
+
+.footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.75rem;
+}
+
+.footer nav a {
+  color: var(--muted);
+  line-height: 44px;
+}
+
+@keyframes deal {
+  from {
+    opacity: 0;
+    transform: translateY(-22%);
+  }
+}
+
+@media (max-width: 960px) {
+  .navbar-links {
+    display: none;
+  }
+
+  .navbar-menu {
+    display: inline-grid;
+  }
+
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+    min-height: 0;
+  }
+
+  .hero-copy {
+    padding-right: var(--gutter);
+  }
+
+  .hero-board {
+    width: min(100%, 640px);
+    justify-self: end;
+  }
+
+  .hero-board {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .hero-chip {
+    position: static;
+    order: -1;
+    align-self: flex-start;
+    margin-bottom: 0.75rem;
+  }
+
+  .hero-board figcaption {
+    padding-right: var(--gutter);
+  }
+
+  .features {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .features > h2 {
+    position: static;
+  }
+}
+
+@media (max-width: 700px) {
+  .navbar {
+    height: 60px;
+  }
+
+  .navbar-register {
+    display: none;
+  }
+
+  .hero-copy {
+    padding-top: 1rem;
+  }
+
+  .hero-actions .btn {
+    flex: 1 1 100%;
+  }
+
+  .features ul,
+  .steps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .features ul {
+    gap: 1.75rem;
+  }
+
+  .steps {
+    gap: 2.5rem;
+  }
+}

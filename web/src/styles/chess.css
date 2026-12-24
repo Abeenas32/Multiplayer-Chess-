@@ -1,0 +1,560 @@
+/* Boards ------------------------------------------------------------------ */
+.board,
+.mini-board {
+  --light: #c5ccc1;
+  --dark: #6f8270;
+  --mark: 141 196 120;
+}
+
+[data-theme="slate"] {
+  --light: #c8cdd2;
+  --dark: #6c7884;
+}
+
+[data-theme="walnut"] {
+  --light: #dcc9ae;
+  --dark: #93704f;
+}
+
+.board {
+  position: relative;
+  display: grid;
+  grid-template-rows: repeat(8, 1fr);
+  width: 100%;
+  aspect-ratio: 1;
+  user-select: none;
+  -webkit-user-select: none;
+  outline: none;
+}
+
+.board.is-live {
+  touch-action: none;
+}
+
+.board-row {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+}
+
+.square {
+  position: relative;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  cursor: default;
+}
+
+.is-live .square {
+  cursor: pointer;
+}
+
+.square.light {
+  background-color: var(--light);
+  color: #3c473d;
+}
+
+.square.dark {
+  background-color: var(--dark);
+  color: #fff;
+}
+
+.square.last {
+  background-image: linear-gradient(rgb(var(--mark) / 0.62), rgb(var(--mark) / 0.62));
+}
+
+.square.selected {
+  background-image: linear-gradient(rgb(var(--mark) / 0.95), rgb(var(--mark) / 0.95));
+}
+
+.square.check {
+  background-image: radial-gradient(circle, #e0523d 20%, rgb(224 82 61 / 0.25) 75%);
+}
+
+.square.target::after,
+.square.capture::after {
+  content: "";
+  position: absolute;
+  inset: 34%;
+  z-index: 3;
+  background: rgb(18 26 18 / 0.42);
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.square.capture::after {
+  inset: 4%;
+  background: none;
+  border: max(3px, 0.5vmin) solid rgb(18 26 18 / 0.45);
+}
+
+.square:focus-visible {
+  z-index: 4;
+  outline: 3px solid #fff;
+  outline-offset: -3px;
+  box-shadow: inset 0 0 0 6px #111;
+}
+
+.coord {
+  position: absolute;
+  font-size: clamp(9px, 1.3vmin, 12px);
+  font-weight: 650;
+  line-height: 1;
+}
+
+.coord.rank {
+  top: 5%;
+  left: 5%;
+}
+
+.coord.file {
+  right: 6%;
+  bottom: 5%;
+}
+
+.pieces {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.piece {
+  position: absolute;
+  width: 12.5%;
+  height: 12.5%;
+  transition: transform 0.2s var(--ease);
+  will-change: transform;
+}
+
+.no-anim .piece,
+.piece.lifted,
+.piece.placed {
+  transition: none;
+}
+
+.piece.lifted {
+  z-index: 5;
+  filter: drop-shadow(0 8px 6px rgb(0 0 0 / 0.35));
+}
+
+.piece-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.piece-body {
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+}
+
+.piece-detail {
+  fill: none;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+.piece-w .piece-body {
+  fill: #fbfcfa;
+  stroke: #1f2521;
+}
+
+.piece-w .piece-detail {
+  stroke: #1f2521;
+}
+
+.piece-b .piece-body {
+  fill: #272c29;
+  stroke: #0c0f0d;
+}
+
+.piece-b .piece-detail {
+  stroke: #d9dfd8;
+}
+
+.mini-board {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.mini-light {
+  fill: var(--light);
+}
+
+.mini-dark {
+  fill: var(--dark);
+}
+
+.promotion {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+}
+
+.promotion-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  background: rgb(15 18 16 / 0.6);
+  border: 0;
+}
+
+.promotion-choices {
+  position: absolute;
+  display: grid;
+  width: 12.5%;
+  background: var(--text);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.5);
+  animation: fade 0.14s;
+}
+
+.promotion-choices button {
+  aspect-ratio: 1;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+
+.promotion-choices button:hover,
+.promotion-choices button:focus-visible {
+  background: var(--accent);
+}
+
+/* Game screen --------------------------------------------------------------- */
+.game {
+  --board: min(100%, calc(100dvh - 9.5rem));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: clamp(1rem, 2vw, 2rem);
+}
+
+.game-board {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+  width: var(--board);
+  margin-inline: auto;
+}
+
+.game-side {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  align-self: center;
+  height: min(620px, calc(100dvh - 3rem));
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+
+.game-status {
+  display: grid;
+  gap: 0.35rem;
+  padding: 1rem 1.25rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.game-status strong {
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.review-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+}
+
+.plate {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 48px;
+}
+
+.plate-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.plate-name {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  font-weight: 550;
+  line-height: 1.3;
+}
+
+.side-dot {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  border: 1px solid var(--muted);
+  border-radius: 50%;
+}
+
+.side-w {
+  background: #fff;
+}
+
+.side-b {
+  background: #000;
+}
+
+.online {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  background: var(--accent);
+  border-radius: 50%;
+}
+
+.offline {
+  color: var(--warn);
+  font-size: var(--text-sm);
+}
+
+.captured {
+  display: flex;
+  align-items: center;
+  height: 20px;
+}
+
+.captured .piece-svg {
+  width: 18px;
+  height: 18px;
+  margin-right: -6px;
+}
+
+.captured .piece-b .piece-body {
+  fill: #8b948d;
+}
+
+.lead {
+  margin-left: 0.75rem;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.clock {
+  min-width: 5.4rem;
+  padding: 0.35rem 0.7rem;
+  background: var(--surface);
+  border-radius: var(--radius);
+  color: var(--muted);
+  font-size: 1.5rem;
+  font-weight: 600;
+  font-stretch: 110%;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  text-align: center;
+}
+
+.clock.running {
+  background: var(--text);
+  color: var(--bg);
+}
+
+.clock.low {
+  color: var(--warn);
+}
+
+.clock.low.running {
+  background: var(--warn);
+  color: #1c1405;
+}
+
+.moves,
+.moves-empty {
+  min-height: 0;
+  padding: 0.75rem 1.25rem;
+}
+
+.moves {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--control-line) transparent;
+}
+
+.moves li {
+  display: grid;
+  grid-template-columns: 2.25rem 1fr 1fr;
+  align-items: center;
+}
+
+.moves-empty,
+.move-number {
+  color: var(--muted);
+}
+
+.move {
+  min-height: 32px;
+  padding: 0 0.6rem;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+  text-align: left;
+}
+
+.move:hover {
+  background: var(--raised);
+}
+
+.move[aria-current] {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+.game-nav {
+  display: flex;
+  justify-content: space-around;
+  padding: 0.25rem;
+  border-top: 1px solid var(--line);
+}
+
+.game-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.game-actions .btn {
+  flex: 1;
+}
+
+.draw-offer {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.draw-offer p {
+  flex: 1 0 100%;
+  font-weight: 550;
+}
+
+/* One column: the board leads and moves become a single scrolling line. */
+@media (max-width: 960px) {
+  .game {
+    --board: min(100%, calc(100dvh - 21rem), 640px);
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.5rem;
+  }
+
+  .game-side {
+    display: flex;
+    flex-direction: column;
+    align-self: start;
+    width: min(100%, 640px);
+    height: auto;
+    margin-inline: auto;
+  }
+
+  .game-status {
+    padding: 0.6rem 1rem;
+  }
+
+  /* Answering a draw offer shouldn't need a scroll. */
+  .game-actions {
+    order: 1;
+    border-top: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .moves,
+  .moves-empty {
+    order: 2;
+  }
+
+  .game-nav {
+    order: 3;
+  }
+
+  .moves {
+    display: flex;
+    gap: 0.75rem;
+    padding: 0.25rem 1rem;
+    overflow: auto hidden;
+    scrollbar-width: none;
+  }
+
+  .moves-empty {
+    padding: 0.55rem 1rem;
+  }
+
+  .moves li {
+    display: flex;
+    flex: none;
+    gap: 0.1rem;
+  }
+
+  .move {
+    min-height: 44px;
+  }
+
+  .game-actions {
+    padding: 0.6rem;
+  }
+}
+
+/* A phone in portrait: width is the limit, so let the board fill it. */
+@media (max-width: 600px) and (orientation: portrait) {
+  .game {
+    --board: 100%;
+  }
+
+  .game-board .board {
+    width: calc(100% + 2rem);
+    margin-inline: -1rem;
+  }
+}
+
+/* A phone on its side: keep the board and panel next to each other. */
+@media (max-height: 520px) and (orientation: landscape) {
+  .game {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .game-board {
+    width: max(220px, calc(100dvh - 6rem));
+  }
+}
+
+/* Matchmaking --------------------------------------------------------------- */
+.knight-search {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  width: 180px;
+  aspect-ratio: 1;
+}
+
+.knight-search span {
+  background: #6f8270;
+  transition: background-color 0.5s;
+}
+
+.knight-search span:nth-child(odd) {
+  background: #c5ccc1;
+}
+
+.knight-search .trail-0 {
+  background: #8dc478;
+}
+
+.knight-search .trail-1 {
+  background: #9cbf8d;
+}
+
+.knight-search .knight {
+  position: absolute;
+  width: 33.333%;
+  height: 33.333%;
+  transition: transform 0.35s var(--ease);
+}
