@@ -13,7 +13,7 @@ npm install
 npm run dev          # http://localhost:5173
 ```
 
-The backend's `ALLOWED_ORIGINS` must contain the exact origin you open, for example `http://localhost:5173`. The value `*` does not work: the WebSocket gateway compares origins literally, so it rejects every connection.
+The backend's `ALLOWED_ORIGINS` must contain the exact origin you open, for example `http://localhost:5173`.
 
 | Variable | Used by | Default |
 | --- | --- | --- |
@@ -43,7 +43,7 @@ The Playwright tests use your installed Chrome; set `E2E_CHANNEL=msedge` for Edg
 
 ## Deploy
 
-Serve `dist/` with a fallback to `index.html`. On the same origin, proxy `/api/*` to the backend with the `/api` prefix removed, and `/ws` with WebSocket upgrade enabled.
+`web/Dockerfile` builds the client into an Nginx image, and `docker-compose.scale.yml` runs it; see the main README. To host it elsewhere, serve `dist/` with a fallback to `index.html`. On the same origin, proxy `/api/*` to the backend with the `/api` prefix removed, and `/ws` with WebSocket upgrade enabled.
 
 ## Not available, because the backend has no support for it
 
