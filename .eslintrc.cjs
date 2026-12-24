@@ -19,7 +19,7 @@ module.exports = {
     "plugin:@typescript-eslint/recommended-requiring-type-checking",
     "prettier",
   ],
-  ignorePatterns: ["dist", "node_modules", "coverage"],
+  ignorePatterns: ["dist", "node_modules", "coverage", "web"],
   rules: {
     "@typescript-eslint/no-unused-vars": [
       "error",
