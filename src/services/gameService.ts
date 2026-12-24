@@ -65,6 +65,13 @@ export class GameService {
 
   constructor(deps: GameServiceDeps) {
     this.deps = deps;
+    this.ownership.onLost((gameId) => {
+      this.registry.evict(gameId);
+      this.gameClocks.delete(gameId);
+      this.pubsub.unsubscribeFromCommands(gameId).catch((error: unknown) => {
+        logger.warn({ gameId, err: error }, "Failed to stop listening for commands");
+      });
+    });
   }
 
   // ============ Creation & join ============
@@ -97,7 +104,9 @@ export class GameService {
 
   /** game.join / reconnect: verify, attach socket to the game, send full state. */
   async handleGameJoin(userId: string, gameId: string, connection: Connection): Promise<void> {
-    const game = await this.registry.get(gameId);
+    const game = this.ownership.isOwnedLocally(gameId)
+      ? await this.registry.get(gameId)
+      : await this.registry.peek(gameId);
     if (!game) {
       connection.sendError("game_not_found", "Game not found or already finished");
       return;

@@ -20,7 +20,7 @@ export class ConnectionRegistry {
     this.connections.set(userId, connection);
     if (existing && existing !== connection) {
       logger.info({ userId }, "Replacing existing connection for user");
-      existing.close(4000, "replaced_by_new_connection");
+      existing.closeReplaced();
     }
   }
 

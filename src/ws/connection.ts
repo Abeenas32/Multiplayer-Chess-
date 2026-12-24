@@ -43,6 +43,7 @@ export class Connection {
   private readonly heartbeatTimer: NodeJS.Timeout;
   private alive = true;
   private closed = false;
+  private replaced = false;
 
   constructor(socket: WebSocket, deps: ConnectionDeps) {
     this.socket = socket;
@@ -200,6 +201,16 @@ export class Connection {
   /** Graceful close (close frame) */
   close(code: number, reason: string): void {
     if (this.markClosed(code, reason)) this.socket.close(code, reason);
+  }
+
+  /** Close because the same user opened a newer socket, here or elsewhere */
+  closeReplaced(): void {
+    this.replaced = true;
+    this.close(4000, "replaced_by_new_connection");
+  }
+
+  wasReplaced(): boolean {
+    return this.replaced;
   }
 
   /** Immediate close for dead or slow sockets */

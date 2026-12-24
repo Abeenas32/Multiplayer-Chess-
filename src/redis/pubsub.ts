@@ -35,8 +35,10 @@ export interface GameEvent {
 }
 
 export interface ControlMessage {
-  type: "instance.shutdown" | "ownership.recover";
+  type: "instance.shutdown" | "ownership.recover" | "user.connected";
   instanceId: string;
+  /** For user.connected */
+  userId?: string;
   gameIds?: string[];
 }
 

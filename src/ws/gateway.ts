@@ -17,6 +17,9 @@ import { gameService } from "../services/gameService.js";
 
 const logger = createLogger();
 
+/** How long clients get to answer the close frame during shutdown */
+const SHUTDOWN_CLOSE_MS = 2_000;
+
 /** Maximum WebSocket message size (16 KB) */
 export const WS_MAX_PAYLOAD = 16 * 1024;
 
@@ -33,6 +36,8 @@ export interface GatewayDeps {
   redis: Redis;
   connectionRegistry: ConnectionRegistry;
   handleClientMessage: (connection: Connection, message: ClientMessage) => Promise<void>;
+  /** Lets other instances close an older socket of the same user */
+  onUserConnected: (userId: string) => void;
 }
 
 export class Gateway {
@@ -72,7 +77,7 @@ export class Gateway {
     const typedReq = req as RequestWithUser;
 
     // Validate origin against allowlist
-    if (this.allowedOrigins.length > 0) {
+    if (this.allowedOrigins.length > 0 && !this.allowedOrigins.includes("*")) {
       if (!origin) {
         logger.warn("WebSocket upgrade rejected: missing origin header");
         callback(false);
@@ -144,8 +149,8 @@ export class Gateway {
         const gameId = conn.getCurrentGameId();
         registry.unregister(conn);
         // A replacement socket for the same user will re-join; only mark
-        // the player as gone if no other socket of theirs is connected here.
-        if (gameId && !registry.has(userId)) {
+        // the player as gone if no other socket of theirs took over.
+        if (gameId && !conn.wasReplaced() && !registry.has(userId)) {
           void gameService.handlePlayerDisconnected(userId, gameId).catch((error: unknown) => {
             logger.warn({ userId, gameId, err: error }, "Failed to record disconnect");
           });
@@ -155,6 +160,7 @@ export class Gateway {
     });
 
     registry.register(connection);
+    this.deps.onUserConnected(userId);
 
     logger.info({ userId, username }, "WebSocket connection established");
   }
@@ -172,9 +178,14 @@ export class Gateway {
   /** Close all connections and shutdown */
   async shutdown(): Promise<void> {
     this.deps.connectionRegistry.closeAll();
+    // wss.close() waits for every client, and a sleeping phone never answers
+    const force = setTimeout(() => {
+      for (const client of this.wss.clients) client.terminate();
+    }, SHUTDOWN_CLOSE_MS);
     await new Promise<void>((resolve) => {
       this.wss.close(() => resolve());
     });
+    clearTimeout(force);
     logger.info("WebSocket gateway shutdown complete");
   }
 }

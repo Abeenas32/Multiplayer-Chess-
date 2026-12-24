@@ -51,6 +51,16 @@ export class GameRegistry {
   }
 
   /** Get a game that must exist (throws if not found) */
+  /**
+   * Current state from Redis, never cached. For instances that don't own the
+   * game: a cached copy would miss the owner's moves, and would be used as the
+   * real game if this instance took over later.
+   */
+  async peek(gameId: string): Promise<Game | null> {
+    const snapshot = await this.loadFromRedis(gameId);
+    return snapshot ? Game.fromSnapshot(snapshot) : null;
+  }
+
   async getOrThrow(gameId: string): Promise<Game> {
     const game = await this.get(gameId);
     if (!game) throw new Error(`Game not found: ${gameId}`);
