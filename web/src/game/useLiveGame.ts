@@ -19,6 +19,9 @@ const REJECTIONS: Record<string, { text: string; resync: boolean }> = {
   draw_not_offered: { text: "That draw offer is no longer open.", resync: true },
 };
 
+/** The server allows 10 joins a minute. */
+const REJOIN_MS = 7_000;
+
 export type LiveProblem = "gone" | "not_participant" | null;
 
 export function useLiveGame(gameId: string, userId: string) {
@@ -72,10 +75,18 @@ export function useLiveGame(gameId: string, userId: string) {
     socket.send({ type: "game.join", gameId });
   }, [state.stale, status, finished, gameId]);
 
+  // The reply can get lost. Ask again rather than leave the player on a loading
+  // screen while their clock runs.
+  const { joined } = state;
+  useEffect(() => {
+    if (joined || status !== "open" || finished || problem) return;
+    const timer = setInterval(() => socket.send({ type: "game.join", gameId }), REJOIN_MS);
+    return () => clearInterval(timer);
+  }, [joined, status, finished, problem, gameId]);
+
   // Send the pending move, and send it again after a reconnect. The server
   // ignores a repeated ply, so a duplicate can never play twice.
   const pending = state.game?.pending ?? null;
-  const { joined } = state;
   useEffect(() => {
     if (!pending || !joined || status !== "open") return;
     socket.send({ type: "game.move", gameId, move: pending.move.uci, ply: pending.ply });
