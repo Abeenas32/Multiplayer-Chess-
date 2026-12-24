@@ -206,6 +206,9 @@ export class Connection {
   /** Close because the same user opened a newer socket, here or elsewhere */
   closeReplaced(): void {
     this.replaced = true;
+    // Some proxies (Render's) swallow close frames, and a client that misses this
+    // one would reconnect and take the game back. Ordinary messages get through.
+    this.sendError("replaced_by_new_connection", "Connected from another tab or device");
     this.close(4000, "replaced_by_new_connection");
   }
 

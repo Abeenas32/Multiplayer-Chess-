@@ -13,6 +13,8 @@ export type SocketStatus =
   | "replaced";
 
 const CLOSE_REPLACED = 4000;
+/** Sent just before that close, because some proxies swallow close frames. */
+const REPLACED_CODE = "replaced_by_new_connection";
 const CLOSE_POLICY = 1008;
 const PING_INTERVAL_MS = 10_000;
 const PONG_TIMEOUT_MS = 6_000;
@@ -147,6 +149,11 @@ export class GameSocket {
     try {
       message = JSON.parse(data) as ServerMessage;
     } catch {
+      return;
+    }
+    if (message.type === "error" && message.code === REPLACED_CODE) {
+      this.detach()?.close();
+      this.setStatus("replaced");
       return;
     }
     if (message.type === "auth.ok") {

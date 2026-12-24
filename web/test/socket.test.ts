@@ -79,6 +79,14 @@ describe("GameSocket", () => {
     expect(FakeWebSocket.all).toHaveLength(2);
   });
 
+  it("stays away when only the message about it arrives, not the close", async () => {
+    const { socket } = await connected();
+    latest().say({ type: "error", code: "replaced_by_new_connection", message: "" });
+    await wait(60_000);
+    expect(socket.getStatus()).toBe("replaced");
+    expect(FakeWebSocket.all).toHaveLength(1);
+  });
+
   it("notices a dead link when pongs stop", async () => {
     const { socket } = await connected();
     const ping = latest().sent.find((message) => message.type === "ping")!;
