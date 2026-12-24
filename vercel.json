@@ -1,8 +1,8 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "installCommand": "[ -f vercel.json ] || cd ..; npm ci --omit=dev --ignore-scripts && cd web && npm ci --include=dev",
-  "buildCommand": "OUT=\"$PWD/web/dist\"; [ -f vercel.json ] || cd ..; cd web && npm run build -- --outDir \"$OUT\" --emptyOutDir",
+  "installCommand": "[ -d web ] || cd ..; npm ci --omit=dev --ignore-scripts && cd web && npm ci --include=dev",
+  "buildCommand": "OUT=\"$PWD/web/dist\"; [ -d web ] || cd ..; cd web && npm run build -- --outDir \"$OUT\" --emptyOutDir",
   "outputDirectory": "web/dist",
   "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }],
   "headers": [
