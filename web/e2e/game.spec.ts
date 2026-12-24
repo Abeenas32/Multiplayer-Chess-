@@ -104,6 +104,23 @@ test("a second tab takes over without the two fighting", async ({ browser }) => 
   await expect(white.getByRole("button", { name: "e4", exact: true })).toBeVisible();
 });
 
+test("a replaced tab stays away behind a proxy that swallows close frames", async ({ browser }) => {
+  const { white } = await startGame(browser);
+  await white.context().routeWebSocket(/\/ws\?/, (ws) => ws.connectToServer().onClose(() => {}));
+  await white.reload();
+  await expect(white.getByText("Your move", { exact: true })).toBeVisible();
+
+  const second = await white.context().newPage();
+  await second.goto(white.url());
+  await expect(second.getByText("Your move", { exact: true })).toBeVisible();
+  await expect(white.getByText("in another tab or device")).toBeVisible();
+  // Longer than it takes a tab to notice a dead connection and reconnect
+  await second.waitForTimeout(18_000);
+  await expect(second.getByText("in another tab or device")).toBeHidden();
+  await clickMove(second, "e2e4");
+  await expect(second.getByRole("button", { name: "e4", exact: true })).toBeVisible();
+});
+
 test("draw offers can be declined, then accepted", async ({ browser }) => {
   const game = await startGame(browser);
   await game.white.getByRole("button", { name: "Offer draw" }).click();
