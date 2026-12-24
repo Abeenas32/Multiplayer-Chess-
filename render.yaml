@@ -8,8 +8,9 @@ services:
     plan: free
     autoDeployTrigger: checksPass
     healthCheckPath: /ready
-    # The free plan has no pre-deploy step, so migrate right before starting
-    dockerCommand: /bin/sh -c "node dist/db/migrate.js && exec node dist/main.js"
+    # The free plan has no pre-deploy step, so migrate right before starting.
+    # No quotes or && here: Render does not pass them to the shell as written.
+    dockerCommand: node --import ./dist/db/migrate.js dist/main.js
     envVars:
       - key: PORT
         value: "3000"
