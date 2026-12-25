@@ -10,6 +10,8 @@ import { NotFoundPage } from "./pages/NotFoundPage";
 const AuthPage = lazy(() => import("./pages/AuthPage"));
 const DashboardPage = lazy(() => import("./pages/DashboardPage"));
 const PlayPage = lazy(() => import("./pages/PlayPage"));
+const FriendsPage = lazy(() => import("./pages/FriendsPage"));
+const RoomPage = lazy(() => import("./pages/RoomPage"));
 const GamePage = lazy(() => import("./pages/GamePage"));
 const HistoryPage = lazy(() => import("./pages/HistoryPage"));
 const LeaderboardPage = lazy(() => import("./pages/LeaderboardPage"));
@@ -30,6 +32,8 @@ export function App() {
               <Route path="dashboard" element={<DashboardPage />} />
               <Route path="play" element={<PlayPage />} />
               <Route path="game/:gameId" element={<GamePage />} />
+              <Route path="friends" element={<FriendsPage />} />
+              <Route path="room/:code" element={<RoomPage />} />
               <Route path="history" element={<HistoryPage />} />
               <Route path="leaderboard" element={<LeaderboardPage />} />
               <Route path="profile/:userId" element={<ProfilePage />} />

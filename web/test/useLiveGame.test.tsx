@@ -27,6 +27,7 @@ const state: ServerMessage = {
   white: { id: "w", username: "white" },
   black: { id: "b", username: "black" },
   timeControl: { initialMs: 60_000, incrementMs: 0 },
+  rated: true,
   fen: "",
   ply: 0,
   turn: "w",

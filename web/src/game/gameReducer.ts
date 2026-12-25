@@ -20,6 +20,7 @@ export interface LiveGame {
   white: Player;
   black: Player;
   timeControl: TimeControl;
+  rated: boolean;
   /** Moves the server has confirmed. */
   line: PlayedMove[];
   /** Our move, shown at once but not confirmed yet. */
@@ -158,6 +159,7 @@ function fullState(state: LiveState, message: GameStateMessage, at: number): Liv
       white: message.white,
       black: message.black,
       timeControl: message.timeControl,
+      rated: message.rated,
       line,
       pending: keep ? pending : null,
       result: message.result,

@@ -107,4 +107,60 @@ describe("GameSocket", () => {
     await wait(3_000);
     expect(socket.getStatus()).toBe("idle");
   });
+
+  describe("in the background", () => {
+    const refuse = () => latest().say({ type: "error", code: "connected_elsewhere", message: "" });
+    async function background() {
+      const socket = new GameSocket();
+      socket.acquire({ background: true });
+      await wait(0);
+      return socket;
+    }
+
+    it("stands by while another tab is connected, and connects once it has gone", async () => {
+      const socket = await background();
+      expect(latest().url).toContain("background=1");
+      refuse();
+      expect(socket.getStatus()).toBe("standby");
+      await wait(2_500); // soon enough that a refresh doesn't look like leaving
+      expect(FakeWebSocket.all).toHaveLength(2);
+      refuse();
+      await wait(10_000);
+      expect(FakeWebSocket.all).toHaveLength(2);
+      await wait(6_000);
+      expect(FakeWebSocket.all).toHaveLength(3);
+      latest().say({ type: "auth.ok", userId: "u", username: "n" });
+      expect(socket.getStatus()).toBe("open");
+    });
+
+    it("takes the connection as soon as a game needs it", async () => {
+      const socket = await background();
+      refuse();
+      const release = socket.acquire();
+      await wait(0);
+      expect(latest().url).not.toContain("background");
+      latest().say({ type: "auth.ok", userId: "u", username: "n" });
+      // The game is over but the page stays: keep the connection
+      release();
+      await wait(3_000);
+      expect(socket.getStatus()).toBe("open");
+    });
+
+    it("steps aside quietly when a game opens elsewhere", async () => {
+      const socket = await background();
+      latest().say({ type: "auth.ok", userId: "u", username: "n" });
+      latest().say({ type: "error", code: "replaced_by_new_connection", message: "" });
+      expect(socket.getStatus()).toBe("standby");
+      await wait(2_500);
+      expect(latest().url).toContain("background=1");
+    });
+
+    it("tries again properly if a game opened while it was being refused", async () => {
+      const socket = await background();
+      socket.acquire();
+      refuse();
+      await wait(0);
+      expect(latest().url).not.toContain("background");
+    });
+  });
 });

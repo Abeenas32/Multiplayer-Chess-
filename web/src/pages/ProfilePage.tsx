@@ -1,6 +1,7 @@
 import { Link, useParams } from "react-router";
 import { GameList } from "../components/dashboard/GameList";
 import { Ratings } from "../components/dashboard/Ratings";
+import { FriendButton } from "../components/social/FriendButton";
 import { Avatar } from "../components/ui/Avatar";
 import { EmptyState, ErrorState, Skeleton } from "../components/ui/States";
 import { useUser } from "../lib/api";
@@ -45,6 +46,7 @@ export default function ProfilePage() {
           <h1>{username}</h1>
           <p className="muted">Joined {joined}</p>
         </div>
+        <FriendButton player={{ id: userId, username }} />
       </div>
       <Ratings ratings={ratings} />
       <div className="dashboard-grid">

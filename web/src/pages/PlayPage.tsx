@@ -4,6 +4,7 @@ import { QuickPlay } from "../components/dashboard/QuickPlay";
 import { ResumeBanner } from "../components/dashboard/ResumeBanner";
 import { ConnectionNotice } from "../components/layout/ConnectionNotice";
 import { KnightSearch } from "../components/chess/KnightSearch";
+import { PlayFriend } from "../components/social/PlayFriend";
 import { Button } from "../components/ui/Button";
 import { isBucket, TIME_CONTROLS } from "../lib/format";
 import type { Bucket } from "../lib/protocol";
@@ -51,9 +52,10 @@ export default function PlayPage() {
           )}
           <QuickPlay onPlay={search} />
           <p className="muted">
-            Every game is rated. We look for someone close to your rating first, then widen the search
-            after 30 seconds.
+            These games are rated. We look for someone close to your rating first, then widen the
+            search after 30 seconds.
           </p>
+          <PlayFriend />
         </>
       )}
     </div>

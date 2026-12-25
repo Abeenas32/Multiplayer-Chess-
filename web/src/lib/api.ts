@@ -29,6 +29,7 @@ export interface FinishedGame {
   whiteId: string;
   blackId: string;
   timeControl: TimeControl;
+  rated: boolean;
   result: GameResult["result"] | null;
   resultReason: GameResult["reason"] | null;
   pgn: string | null;
@@ -48,7 +49,7 @@ export interface LeaderboardEntry extends Rating {
   username: string;
 }
 
-async function request<T>(path: string, init: RequestInit = {}, auth = true): Promise<T> {
+export async function request<T>(path: string, init: RequestInit = {}, auth = true): Promise<T> {
   const send = async (force: boolean): Promise<Response> => {
     const headers = new Headers(init.headers);
     if (init.body) headers.set("Content-Type", "application/json");
@@ -62,7 +63,7 @@ async function request<T>(path: string, init: RequestInit = {}, auth = true): Pr
   return (await response.json()) as T;
 }
 
-const post = <T>(path: string, body: object, auth = false): Promise<T> =>
+export const post = <T>(path: string, body: object, auth = false): Promise<T> =>
   request<T>(path, { method: "POST", body: JSON.stringify(body) }, auth);
 
 export const register = async (username: string, password: string): Promise<void> =>
