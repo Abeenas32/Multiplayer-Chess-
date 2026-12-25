@@ -29,10 +29,13 @@ export interface CreateGameInput {
   /** ISO-8601. Wall clock is only a timestamp; clocks themselves are not derived here. */
   startedAt?: string;
   fen?: string;
+  /** Defaults to true. */
+  rated?: boolean;
 }
 
 export interface GameSnapshot {
   id: string;
+  rated: boolean;
   white: Player;
   black: Player;
   timeControl: TimeControl;

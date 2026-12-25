@@ -5,6 +5,7 @@
 import type { Connection } from "../connection.js";
 import type { ClientQueueJoinMessage } from "../protocol.js";
 import { createLogger } from "../../lib/logger.js";
+import { getRoomService } from "../../services/roomService.js";
 import { matchmakingService } from "../../services/matchmakingService.js";
 
 const logger = createLogger();
@@ -19,6 +20,7 @@ export async function handleQueueJoin(
   logger.info({ userId, timeControl: message.timeControl }, "User joining matchmaking queue");
 
   try {
+    await getRoomService().closeRoomOf(userId);
     await matchmakingService.joinQueue(userId, username, message.timeControl);
   } catch (error) {
     logger.error({ userId, err: error }, "Failed to join queue");

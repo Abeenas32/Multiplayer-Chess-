@@ -43,6 +43,18 @@ export const RedisKeys = {
   /** presence:{userId}:{gameId} - Track connection status for disconnect grace period */
   presence: (userId: string, gameId: string) => `presence:${userId}:${gameId}`,
 
+  /** online:{userId} - Instance holding the user's socket (String, TTL) */
+  online: (userId: string) => `online:${userId}`,
+
+  /** room:{code} - Private room (String JSON, TTL) */
+  room: (code: string) => `room:${code}`,
+
+  /** room:{code}:claim - Who took the seat, or "cancelled". Set once with NX (String, TTL) */
+  roomClaim: (code: string) => `room:${code}:claim`,
+
+  /** room:of:{userId} - Code of the room a user hosts (String, TTL) */
+  roomOf: (userId: string) => `room:of:${userId}`,
+
   /** game:players:{gameId} - Set of userIds in a game (for broadcast routing) */
   gamePlayers: (gameId: string) => `game:players:${gameId}`,
 } as const;

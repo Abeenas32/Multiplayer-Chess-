@@ -113,6 +113,7 @@ export const ServerGameStateMessage = z.strictObject({
     initialMs: z.number().int().positive(),
     incrementMs: z.number().int().nonnegative(),
   }),
+  rated: z.boolean(),
   fen: z.string(),
   ply: z.number().int().nonnegative(),
   turn: z.enum(["w", "b"]),
@@ -205,6 +206,25 @@ export const ServerOpponentStatusMessage = z.strictObject({
   status: z.enum(["connected", "disconnected"]),
 });
 
+/** Your friends, requests or their online status changed: fetch the list again */
+export const ServerFriendsChangedMessage = z.strictObject({
+  type: z.literal("friends.changed"),
+  notice: z.strictObject({ kind: z.enum(["request", "accepted"]), username: z.string() }).optional(),
+});
+
+export const ServerRoomInviteMessage = z.strictObject({
+  type: z.literal("room.invite"),
+  code: z.string(),
+  from: z.strictObject({ id: z.string(), username: z.string() }),
+  timeControl: z.enum(["bullet", "blitz", "rapid"]),
+});
+
+export const ServerRoomDeclinedMessage = z.strictObject({
+  type: z.literal("room.declined"),
+  code: z.string(),
+  username: z.string(),
+});
+
 export const ServerErrorMessage = z.strictObject({
   type: z.literal("error"),
   code: z.string(),
@@ -231,6 +251,9 @@ export const ServerMessage = z.discriminatedUnion("type", [
   ServerGameEndMessage,
   ServerGameDrawOfferedMessage,
   ServerOpponentStatusMessage,
+  ServerFriendsChangedMessage,
+  ServerRoomInviteMessage,
+  ServerRoomDeclinedMessage,
   ServerErrorMessage,
   ServerPingMessage,
   ServerPongMessage,
@@ -260,6 +283,9 @@ export type ServerGameClockMessage = z.infer<typeof ServerGameClockMessage>;
 export type ServerGameEndMessage = z.infer<typeof ServerGameEndMessage>;
 export type ServerGameDrawOfferedMessage = z.infer<typeof ServerGameDrawOfferedMessage>;
 export type ServerOpponentStatusMessage = z.infer<typeof ServerOpponentStatusMessage>;
+export type ServerFriendsChangedMessage = z.infer<typeof ServerFriendsChangedMessage>;
+export type ServerRoomInviteMessage = z.infer<typeof ServerRoomInviteMessage>;
+export type ServerRoomDeclinedMessage = z.infer<typeof ServerRoomDeclinedMessage>;
 export type ServerErrorMessage = z.infer<typeof ServerErrorMessage>;
 export type ServerPingMessage = z.infer<typeof ServerPingMessage>;
 export type ServerPongMessage = z.infer<typeof ServerPongMessage>;

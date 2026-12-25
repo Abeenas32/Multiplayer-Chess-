@@ -4,10 +4,12 @@ import {
   timestamp,
   integer,
   jsonb,
+  boolean,
   pgEnum,
   primaryKey,
   index,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 export const gameStatus = pgEnum("game_status", ["active", "finished"]);
 export const gameResultCode = pgEnum("game_result_code", ["1-0", "0-1", "1/2-1/2"]);
@@ -25,12 +27,38 @@ export const gameEndReason = pgEnum("game_end_reason", [
 export const side = pgEnum("side", ["w", "b"]);
 export const timeControlBucket = pgEnum("time_control_bucket", ["bullet", "blitz", "rapid"]);
 
-export const users = pgTable("users", {
-  id: text("id").primaryKey(),
-  username: text("username").notNull().unique(),
-  passwordHash: text("password_hash"),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+export const users = pgTable(
+  "users",
+  {
+    id: text("id").primaryKey(),
+    username: text("username").notNull().unique(),
+    passwordHash: text("password_hash"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    usernameLowerIdx: index("users_username_lower_idx").on(sql`lower(${table.username})`),
+  }),
+);
+
+/** One row per pair, with the ids sorted. A request until `acceptedAt` is set. */
+export const friendships = pgTable(
+  "friendships",
+  {
+    userA: text("user_a")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    userB: text("user_b")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    requestedBy: text("requested_by").notNull(),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.userA, table.userB] }),
+    userBIdx: index("friendships_user_b_idx").on(table.userB),
+  }),
+);
 
 export const games = pgTable(
   "games",
@@ -43,6 +71,7 @@ export const games = pgTable(
       .notNull()
       .references(() => users.id),
     timeControl: jsonb("time_control").$type<{ initialMs: number; incrementMs: number }>().notNull(),
+    rated: boolean("rated").notNull().default(true),
     status: gameStatus("status").notNull().default("active"),
     result: gameResultCode("result"),
     resultReason: gameEndReason("result_reason"),

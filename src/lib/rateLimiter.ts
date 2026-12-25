@@ -162,6 +162,20 @@ export const httpGeneralLimiter: RateLimitConfig = {
   keyPrefix: "http:general",
 };
 
+/** Per user: 20 friend requests per hour */
+export const friendRequestLimiter: RateLimitConfig = {
+  capacity: 20,
+  refillRatePerSec: 20 / 3600,
+  keyPrefix: "http:friends",
+};
+
+/** Per user: 10 rooms or invites, then 5 per minute */
+export const roomLimiter: RateLimitConfig = {
+  capacity: 10,
+  refillRatePerSec: 5 / 60,
+  keyPrefix: "http:rooms",
+};
+
 // Singleton instance
 let rateLimiterInstance: RateLimiter | null = null;
 
