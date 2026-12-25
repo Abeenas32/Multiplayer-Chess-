@@ -38,7 +38,10 @@ export function ReviewGame({ game, userId }: { game: FinishedGame; userId: strin
             {winner === null ? "Draw" : `${winner === "w" ? players.white : players.black} won`}
             {reason}
           </strong>
-          <span className="muted">{timeControlName(game.timeControl)}</span>
+          <span className="muted">
+            {timeControlName(game.timeControl)}
+            {!game.rated && ", unrated"}
+          </span>
           <span className="review-links">
             <Link to={`/profile/${game.whiteId}`}>{players.white}</Link>
             <Link to={`/profile/${game.blackId}`}>{players.black}</Link>

@@ -1,24 +1,27 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { useQueryClient } from "@tanstack/react-query";
-import { History, House, LogOut, Settings, Swords, Trophy, User } from "lucide-react";
-import { Suspense, useEffect, useState } from "react";
+import { History, House, LogOut, Settings, Swords, Trophy, User, Users } from "lucide-react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { logout, useUser } from "../../lib/api";
 import { isGuest } from "../../lib/format";
+import { useFriends } from "../../lib/friends";
 import { useUserId } from "../../lib/session";
 import { socket } from "../../lib/socket";
 import { activeGame } from "../../lib/storage";
+import { InviteCard, type Invite } from "../social/InviteCard";
 import { Avatar } from "../ui/Avatar";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
+import { useToast } from "../ui/toastContext";
 import { Logo } from "./Logo";
 
 const LINKS = [
   { to: "/dashboard", label: "Home", Icon: House },
   { to: "/play", label: "Play", Icon: Swords },
+  { to: "/friends", label: "Friends", Icon: Users },
   { to: "/history", label: "Games", Icon: History },
   { to: "/leaderboard", label: "Leaderboard", Icon: Trophy },
-  { to: "/settings", label: "Settings", Icon: Settings },
 ];
 
 export function AppShell() {
@@ -28,18 +31,40 @@ export function AppShell() {
   const { pathname } = useLocation();
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
+  const [invite, setInvite] = useState<Invite | null>(null);
+  const closeInvite = useCallback(() => setInvite(null), []);
+  const toast = useToast();
+  const waiting = useFriends().data?.incoming.length ?? 0;
   const username = user.data?.username ?? "";
+  const path = useRef(pathname);
+  useEffect(() => {
+    path.current = pathname;
+  }, [pathname]);
+
+  // Being signed in anywhere on the site is what "online" means.
+  useEffect(() => socket.acquire({ background: true }), []);
 
   // A match can land just after leaving the queue. Its clock is already
   // running, so go to the board from wherever we are.
   useEffect(
     () =>
       socket.onMessage((message) => {
-        if (message.type !== "queue.matched") return;
-        activeGame.set({ gameId: message.gameId, userId });
-        void navigate(`/game/${message.gameId}`, { state: { live: true } });
+        if (message.type === "room.invite") {
+          setInvite(message);
+        } else if (message.type === "friends.changed") {
+          void queryClient.invalidateQueries({ queryKey: ["friends"] });
+          const { notice } = message;
+          if (notice?.kind === "request") toast(`${notice.username} wants to be friends`);
+          else if (notice) toast(`You and ${notice.username} are now friends`);
+        } else if (message.type === "queue.matched") {
+          setInvite(null);
+          activeGame.set({ gameId: message.gameId, userId });
+          // Going back from the game shouldn't land in a used room.
+          const replace = path.current.startsWith("/room/");
+          void navigate(`/game/${message.gameId}`, { replace, state: { live: true } });
+        }
       }),
-    [navigate, userId],
+    [navigate, userId, queryClient, toast],
   );
 
   const signOut = async (): Promise<void> => {
@@ -62,6 +87,12 @@ export function AppShell() {
             <NavLink key={to} to={to}>
               <Icon size={20} aria-hidden="true" />
               <span>{label}</span>
+              {to === "/friends" && waiting > 0 && (
+                <span className="count">
+                  {waiting}
+                  <span className="sr-only"> waiting</span>
+                </span>
+              )}
             </NavLink>
           ))}
         </nav>
@@ -74,6 +105,9 @@ export function AppShell() {
             <Menu.Content className="menu" sideOffset={8} collisionPadding={12}>
               <Menu.Item className="menu-item" onSelect={() => void navigate(`/profile/${userId}`)}>
                 <User size={16} aria-hidden="true" /> Profile
+              </Menu.Item>
+              <Menu.Item className="menu-item" onSelect={() => void navigate("/settings")}>
+                <Settings size={16} aria-hidden="true" /> Settings
               </Menu.Item>
               <Menu.Item
                 className="menu-item"
@@ -92,6 +126,7 @@ export function AppShell() {
           </div>
         </Suspense>
       </main>
+      {invite && <InviteCard key={invite.code} invite={invite} onClose={closeInvite} />}
       <Dialog
         open={confirming}
         onClose={() => setConfirming(false)}

@@ -20,7 +20,10 @@ export function GameRow({ game, userId }: { game: FinishedGame; userId: string }
           </span>
         </span>
         <span className="game-row-meta muted">
-          <span>{timeControlName(game.timeControl)}</span>
+          <span>
+            {timeControlName(game.timeControl)}
+            {!game.rated && ", unrated"}
+          </span>
           <span>
             {moves} {moves === 1 ? "move" : "moves"}
           </span>

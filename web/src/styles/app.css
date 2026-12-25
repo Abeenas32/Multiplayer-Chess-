@@ -445,6 +445,128 @@
   font-size: var(--text-hero);
 }
 
+.sidebar nav .count {
+  min-width: 1.4rem;
+  margin-left: auto;
+  padding: 0 0.4rem;
+  background: var(--accent);
+  border-radius: 999px;
+  color: var(--on-accent);
+  font-size: 0.75rem;
+  font-weight: 650;
+  line-height: 1.4rem;
+  text-align: center;
+}
+
+.profile-head .btn {
+  margin-left: auto;
+}
+
+.play-friend,
+.friends section {
+  display: grid;
+  gap: 1rem;
+}
+
+.play-friend {
+  max-width: 36rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--line);
+}
+
+.play-friend-row,
+.field-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.field-row input {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.friends > .field,
+.friends section,
+.room .field {
+  max-width: 36rem;
+}
+
+.people li {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 64px;
+  padding: 0.5rem 0;
+}
+
+.people li + li {
+  border-top: 1px solid var(--line);
+}
+
+.person {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.person .muted {
+  font-size: var(--text-sm);
+}
+
+.person-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.presence {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.light {
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--control-line);
+  border-radius: 50%;
+}
+
+.light-on {
+  background: #4cc264;
+  border-color: #4cc264;
+}
+
+.room-code {
+  font-size: var(--text-3xl);
+  font-stretch: var(--wide);
+  font-weight: 650;
+  letter-spacing: 0.12em;
+  line-height: 1.1;
+}
+
+.room-status {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.invite {
+  position: fixed;
+  top: 1rem;
+  right: 1rem;
+  z-index: 25;
+  width: min(340px, calc(100vw - 2rem));
+  padding: 1rem 1.25rem;
+  background: var(--raised);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-lg);
+}
+
+.invite .dialog-actions {
+  margin-top: 1rem;
+}
+
 @media (max-width: 960px) {
   .shell {
     display: block;
@@ -520,6 +642,19 @@
 
   .auth-art {
     display: none;
+  }
+}
+
+@media (max-width: 960px) {
+  .sidebar nav a {
+    position: relative;
+  }
+
+  .sidebar nav .count {
+    position: absolute;
+    top: 0.3rem;
+    left: calc(50% + 0.4rem);
+    margin: 0;
   }
 }
 

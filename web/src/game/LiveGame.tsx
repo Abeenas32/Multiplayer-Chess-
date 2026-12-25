@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { GameView } from "../components/chess/GameView";
 import { ConnectionNotice } from "../components/layout/ConnectionNotice";
+import { FriendButton } from "../components/social/FriendButton";
 import { Button, ButtonLink } from "../components/ui/Button";
 import { Dialog } from "../components/ui/Dialog";
 import { EmptyState } from "../components/ui/States";
@@ -127,7 +128,7 @@ export function LiveGame({
         open={resigning && !result}
         onClose={() => setResigning(false)}
         title="Resign this game?"
-        description={`${opponent.username} wins, and your rating is updated.`}
+        description={`${opponent.username} wins${game.rated ? ", and your rating is updated" : ""}.`}
       >
         <Button
           variant="danger"
@@ -145,10 +146,11 @@ export function LiveGame({
           open={!dismissed}
           onClose={() => setDismissed(true)}
           title={headline(result, me)}
-          description={<RatingResult gameId={gameId} userId={userId} />}
+          description={game.rated ? <RatingResult gameId={gameId} userId={userId} /> : <UnratedResult />}
         >
           <NewGameButton bucket={bucket} />
           <Button onClick={() => setDismissed(true)}>Review game</Button>
+          <FriendButton player={opponent} />
         </Dialog>
       )}
     </>
@@ -168,6 +170,16 @@ function NewGameButton({ bucket }: { bucket: string | null }) {
       New game
     </Button>
   );
+}
+
+function UnratedResult() {
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    // Saved just after the result is announced
+    const timer = setTimeout(() => void queryClient.invalidateQueries({ queryKey: ["games"] }), 1_500);
+    return () => clearTimeout(timer);
+  }, [queryClient]);
+  return <p>Unrated game. Your rating stays the same.</p>;
 }
 
 /** Ratings are saved just after the result is announced, so look a few times. */

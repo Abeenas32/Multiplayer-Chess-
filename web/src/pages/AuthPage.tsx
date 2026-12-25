@@ -67,6 +67,9 @@ export default function AuthPage({ mode }: { mode: "login" | "register" }) {
         <Logo />
         <div className="auth-form">
           <h1>{registering ? "Create your account" : "Sign in"}</h1>
+          {from?.startsWith("/room/") && (
+            <p>You're invited to a game. Play as a guest to join straight away.</p>
+          )}
           <form onSubmit={submit} noValidate>
             <Field
               name="username"

@@ -11,6 +11,7 @@ const full = (uci: string[], extra: Partial<GameStateMessage> = {}): GameStateMe
   white: { id: "w", username: "white" },
   black: { id: "b", username: "black" },
   timeControl: { initialMs: 180_000, incrementMs: 2_000 },
+  rated: true,
   fen: "",
   ply: uci.length,
   turn: uci.length % 2 ? "b" : "w",
