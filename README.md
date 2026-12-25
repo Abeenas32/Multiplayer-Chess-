@@ -72,7 +72,13 @@ If a player's socket drops, the opponent receives `opponent.status: "disconnecte
 
 ### Ratings
 
-Ratings use Glicko-2 and are kept separately for each bucket. New players start at 1500, deviation 350, volatility 0.06. A game is rated inside the same transaction that saves it. A unique constraint on `rating_history(game_id, user_id)` means a game can never be rated twice, even if that transaction is retried.
+Ratings use Glicko-2 and are kept separately for each bucket. New players start at 1500, deviation 350, volatility 0.06. A game is rated inside the same transaction that saves it. A unique constraint on `rating_history(game_id, user_id)` means a game can never be rated twice, even if that transaction is retried. Games started from a room are unrated.
+
+### Rooms and friends
+
+A **room** is a private, unrated game between two people. The host picks a time control and shares a link (`/room/K7QM2P`) or the 6-character code. Guests can host and join. A room works once and closes after 30 minutes. If two people join at the same moment, a single Redis `SET NX` decides who gets the seat.
+
+**Friends** need a registered account. Send a request by username, or from a player's profile or the end of a game. Friends see when each other are online, and can invite each other straight into a room. "Online" means having the site open: every signed-in page keeps a background socket, which the server refuses if you are already connected elsewhere, so an idle tab never interrupts a live game.
 
 ---
 
@@ -287,6 +293,15 @@ Every body, path parameter and query is checked with Zod. Errors come back as co
 | `GET` | `/games/:id` | | A finished game and its moves |
 | `GET` | `/games/:id/pgn` | | The game as PGN |
 | `GET` | `/leaderboard?bucket=blitz` | | Top players for `bullet`, `blitz` or `rapid` |
+| `GET` | `/friends` | ✔ | Friends (with `online`), and requests in both directions |
+| `POST` | `/friends/requests` | ✔ | `{ username }` or `{ userId }`. Accepts if they already asked you |
+| `POST` | `/friends/:id/accept` | ✔ | Accept a request |
+| `DELETE` | `/friends/:id` | ✔ | Decline, cancel or remove |
+| `POST` | `/rooms` | ✔ | `{ timeControl, friendId? }`. With `friendId`, invites that friend |
+| `GET` | `/rooms/:code` | ✔ | The room, and its `gameId` once started |
+| `POST` | `/rooms/:code/join` | ✔ | Take the seat → `{ gameId }` |
+| `POST` | `/rooms/:code/decline` | ✔ | Turn down an invite |
+| `DELETE` | `/rooms/:code` | ✔ | The host closes the room |
 | `GET` | `/health` | | Liveness |
 | `GET` | `/ready` | | Readiness (checks Postgres and Redis) |
 | `GET` | `/metrics` | | Prometheus metrics |
@@ -339,6 +354,9 @@ Connect to `ws://<host>/ws`. The access token is checked during the HTTP upgrade
 | `game.end` | Game over | `result { result, reason, winner }`, `clocks` |
 | `game.draw.offered` | Opponent offers a draw | `by` |
 | `opponent.status` | Opponent drops or comes back | `"connected" \| "disconnected"` |
+| `friends.changed` | Friends, requests or online status changed | `notice?` |
+| `room.invite` | A friend invites you | `code`, `from`, `timeControl` |
+| `room.declined` | Your invite was turned down | `code`, `username` |
 | `error` | Something was rejected | `code`, `message` |
 | `pong` | Reply to `ping` | `ts?` |
 
@@ -396,7 +414,11 @@ docker compose exec postgres createdb -U chess chess_test
 | `test/integration/games.test.ts` | 8 | `GET /games/:id` and `GET /games/:id/pgn` against real Postgres |
 | `test/integration/users.test.ts` | 7 | Profiles and cursor-paged game history |
 | `test/integration/leaderboard.test.ts` | 6 | Leaderboard for each bucket and bad input |
-| **Total** | **148** | |
+| `test/integration/social.test.ts` | 13 | Friend requests (including crossed ones), online status, room races, invites, unrated games |
+| `test/integration/takeover.test.ts` | 3 | Several instances sharing games |
+| `test/integration/clientIp.test.ts` | 1 | Login limits per visitor behind a proxy |
+| `test/unit/connection.test.ts` | 1 | Telling a replaced socket why it closes |
+| **Total** | **166** | |
 
 Before every commit, run:
 

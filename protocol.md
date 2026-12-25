@@ -14,12 +14,19 @@ All endpoints validate params/query/body with Zod (`src/http/schemas.ts`) and ma
 - `GET /games/:id` — finished game metadata + moves
 - `GET /games/:id/pgn` — PGN export
 - `GET /leaderboard?bucket=blitz` — top players for bucket (`bullet | blitz | rapid`)
+- `GET /friends` — `{ friends: [{ id, username, online }], incoming, outgoing }` (registered accounts)
+- `POST /friends/requests` — `{ username }` or `{ userId }` → `{ status: "requested" | "friends" }`; asking someone who already asked you accepts
+- `POST /friends/:id/accept`, `DELETE /friends/:id` — accept; decline, cancel or remove
+- `POST /rooms` — `{ timeControl, friendId? }` → room; `friendId` invites an online friend
+- `GET /rooms/:code`, `DELETE /rooms/:code` — look at a room; the host closes it
+- `POST /rooms/:code/join` → `{ gameId }`, `POST /rooms/:code/decline` — take the seat; turn down an invite
 - `GET /health` — liveness/readiness check
 - `GET /metrics` — Prometheus metrics
 
 ## 2. WebSocket Gateway (`src/ws/`)
 
 - **Auth:** Verify `accessToken` during `handleUpgrade(req, socket)` before upgrading.
+- **Background sockets:** `/ws?background=1` is refused with `error` code `connected_elsewhere` when the user already has a socket, so an idle page never takes over a live game. Without it, the new socket replaces the old one.
 - **Framing:** Disable `permessage-deflate`. Enforce max message size and per-connection token-bucket rate limit.
 - **Heartbeat:** Ping every 20s; `terminate()` dead sockets on missed pong.
 - **Parsing:** `parseMessage(raw)` validates against Zod discriminated union; malformed input returns `{ type: "error", ... }` without crashing.
@@ -45,5 +52,8 @@ All endpoints validate params/query/body with Zod (`src/http/schemas.ts`) and ma
 - `game.end` — `{ type: "game.end", gameId, result, reason, clocks }`
 - `game.draw.offered` — `{ type: "game.draw.offered", gameId, by }`
 - `opponent.status` — `{ type: "opponent.status", gameId, status: "connected" | "disconnected" }`
+- `friends.changed` — `{ type: "friends.changed", notice?: { kind: "request" | "accepted", username } }` (fetch `/friends` again)
+- `room.invite` — `{ type: "room.invite", code, from: { id, username }, timeControl }`
+- `room.declined` — `{ type: "room.declined", code, username }`
 - `error` — `{ type: "error", code: string, message: string }`
 - `pong` — `{ type: "pong", ts?: number }`
