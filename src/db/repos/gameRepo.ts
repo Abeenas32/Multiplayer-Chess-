@@ -35,6 +35,7 @@ export async function insertFinishedGame(
         whiteId: snapshot.white.id,
         blackId: snapshot.black.id,
         timeControl: snapshot.timeControl,
+        rated: snapshot.rated,
         status: "finished",
         result: snapshot.result?.result ?? null,
         resultReason: snapshot.result?.reason ?? null,

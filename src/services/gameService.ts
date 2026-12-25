@@ -76,14 +76,20 @@ export class GameService {
 
   // ============ Creation & join ============
 
-  async createGame(gameId: string, white: Player, black: Player, timeControl: TimeControl): Promise<GameSnapshot> {
+  async createGame(
+    gameId: string,
+    white: Player,
+    black: Player,
+    timeControl: TimeControl,
+    rated = true,
+  ): Promise<GameSnapshot> {
     const owned = await this.ownership.claim(gameId);
     if (!owned) {
       throw new Error(`Could not claim ownership for game ${gameId}`);
     }
     this.ownership.startRenewal(gameId);
 
-    const game = Game.create({ id: gameId, white, black, timeControl });
+    const game = Game.create({ id: gameId, white, black, timeControl, rated });
     const clock = Clock.create(timeControl);
     clock.start();
     this.gameClocks.set(gameId, clock);
@@ -129,6 +135,7 @@ export class GameService {
       white: snapshot.white,
       black: snapshot.black,
       timeControl: snapshot.timeControl,
+      rated: snapshot.rated,
       fen: snapshot.fen,
       ply: snapshot.ply,
       turn: publicView.turn,
@@ -358,7 +365,7 @@ export class GameService {
       return;
     }
 
-    try {
+    if (snapshot.rated) try {
       await getRatingService().applyGameResult(
         gameId,
         snapshot.white.id,

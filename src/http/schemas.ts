@@ -36,6 +36,21 @@ export const userGamesQuerySchema = z.strictObject({
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
 
+// Friends and rooms
+export const friendRequestBodySchema = z.union([
+  z.strictObject({ username: z.string().trim().min(1).max(32) }),
+  z.strictObject({ userId: z.string().uuid() }),
+]);
+
+export const createRoomBodySchema = z.strictObject({
+  timeControl: z.enum(["bullet", "blitz", "rapid"]),
+  friendId: z.string().uuid().optional(),
+});
+
+export const roomCodeParamSchema = z.strictObject({
+  code: z.string().toUpperCase().regex(/^[2-9A-HJKMNP-Z]{6}$/, "Invalid room code"),
+});
+
 // Game routes
 export const gameIdParamSchema = z.strictObject({
   id: z.string().uuid("Invalid game ID format"),

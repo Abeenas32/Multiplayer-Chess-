@@ -118,6 +118,15 @@ export async function setupTestDatabase(): Promise<void> {
 
   await pool.query(`
     CREATE INDEX IF NOT EXISTS "rating_history_user_id_idx" ON "rating_history" ("user_id");
+    ALTER TABLE "games" ADD COLUMN IF NOT EXISTS "rated" boolean DEFAULT true NOT NULL;
+    CREATE TABLE IF NOT EXISTS "friendships" (
+      "user_a" text NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+      "user_b" text NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+      "requested_by" text NOT NULL,
+      "accepted_at" timestamp with time zone,
+      "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+      PRIMARY KEY ("user_a", "user_b")
+    );
   `);
 }
 

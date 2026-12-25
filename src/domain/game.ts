@@ -48,6 +48,7 @@ export class Game {
     private readonly timeControl: TimeControl,
     private readonly initialFen: string,
     private readonly startedAt: string,
+    private readonly rated: boolean,
     chess: Chess,
   ) {
     this.chess = chess;
@@ -87,6 +88,7 @@ export class Game {
       { ...input.timeControl },
       initialFen,
       startedAt,
+      input.rated ?? true,
       chess,
     );
     game.checkTerminalState();
@@ -130,6 +132,8 @@ export class Game {
       { ...snapshot.timeControl },
       snapshot.initialFen,
       snapshot.startedAt,
+      // Missing in games saved before unrated games existed
+      (snapshot as Partial<GameSnapshot>).rated ?? true,
       chess,
     );
 
@@ -398,6 +402,7 @@ export class Game {
   toSnapshot(): GameSnapshot {
     return {
       id: this.id,
+      rated: this.rated,
       white: copyPlayer(this.white),
       black: copyPlayer(this.black),
       timeControl: { ...this.timeControl },

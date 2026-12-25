@@ -25,6 +25,12 @@ export interface MatchedPair {
   timeControl: { initialMs: number; incrementMs: number };
 }
 
+export const TIME_CONTROLS: Record<TimeControlBucket, { initialMs: number; incrementMs: number }> = {
+  bullet: { initialMs: 60_000, incrementMs: 0 }, // 1 min
+  blitz: { initialMs: 180_000, incrementMs: 2_000 }, // 3 min + 2s
+  rapid: { initialMs: 600_000, incrementMs: 5_000 }, // 10 min + 5s
+};
+
 interface QueuedPlayer {
   userId: string;
   username: string;
@@ -59,18 +65,6 @@ export class MatchmakingService {
       throw new Error(`Unknown time control: ${timeControl}`);
     }
     return timeControl as TimeControlBucket;
-  }
-
-  /** Get time control config from bucket */
-  private getTimeControl(bucket: TimeControlBucket): { initialMs: number; incrementMs: number } {
-    switch (bucket) {
-      case "bullet":
-        return { initialMs: 60_000, incrementMs: 0 }; // 1 min
-      case "blitz":
-        return { initialMs: 180_000, incrementMs: 2_000 }; // 3 min + 2s
-      case "rapid":
-        return { initialMs: 600_000, incrementMs: 5_000 }; // 10 min + 5s
-    }
   }
 
   /** Get current rating window for a bucket */
@@ -173,7 +167,7 @@ export class MatchmakingService {
 
     // Create game
     const gameId = uuidv4();
-    const timeControl = this.getTimeControl(bucket);
+    const timeControl = TIME_CONTROLS[bucket];
     const gameService = getGameService();
 
     // Randomly assign colors

@@ -13,6 +13,7 @@ import { ConnectionRegistry } from "./ws/connectionRegistry.js";
 import { createGameActor } from "./services/gameActor.js";
 import { createGameRegistry } from "./services/gameRegistry.js";
 import { createGameService } from "./services/gameService.js";
+import { ONLINE_REFRESH_MS, OnlineService } from "./services/onlineService.js";
 import { createMatchmakingService } from "./services/matchmakingService.js";
 import { createTimeoutWorker, getTimeoutWorker } from "./workers/timeoutWorker.js";
 import { createMatchmakerWorker, getMatchmakerWorker } from "./workers/matchmakerWorker.js";
@@ -113,7 +114,8 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
   createRateLimiter(redis);
 
   // HTTP app
-  const app = createHttpApp({ redis });
+  const online = new OnlineService(redis, instanceId);
+  const app = createHttpApp({ redis, online });
   const httpServer = createServer(app);
 
   // Services (singletons) - order matters: later ones resolve earlier ones
@@ -134,6 +136,15 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
     onUserConnected: (userId) => {
       pubsub.publishControl({ type: "user.connected", instanceId, userId }).catch((error: unknown) => {
         logger.warn({ userId, err: error }, "Failed to announce connection");
+      });
+      online.connected(userId).catch((error: unknown) => {
+        logger.warn({ userId, err: error }, "Failed to mark user online");
+      });
+    },
+    isOnline: (userId) => online.isOnline(userId),
+    onUserDisconnected: (userId) => {
+      online.disconnected(userId).catch((error: unknown) => {
+        logger.warn({ userId, err: error }, "Failed to mark user offline");
       });
     },
     handleClientMessage: async (connection, message) => {
@@ -226,6 +237,12 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
     void gameOwnership.recoverOrphaned(resubscribe);
   }, ORPHAN_SCAN_INTERVAL_MS);
   recoveryTimer.unref();
+  const onlineTimer = setInterval(() => {
+    online.refresh(connectionRegistry.getAllUserIds()).catch((error: unknown) => {
+      logger.warn({ err: error }, "Failed to refresh online users");
+    });
+  }, ONLINE_REFRESH_MS);
+  onlineTimer.unref();
 
   // Background workers
   createTimeoutWorker(redis).start();
@@ -263,6 +280,7 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
 
     // 2. Stop background work
     clearInterval(recoveryTimer);
+    clearInterval(onlineTimer);
     getTimeoutWorker().stop();
     getMatchmakerWorker().stop();
     getAbandonmentWorker().stop();

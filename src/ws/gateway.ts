@@ -30,6 +30,8 @@ interface WsUser {
 
 interface RequestWithUser extends IncomingMessage {
   wsUser?: WsUser;
+  /** A page that only wants to be online, while the user is connected elsewhere */
+  standDown?: boolean;
 }
 
 export interface GatewayDeps {
@@ -38,6 +40,10 @@ export interface GatewayDeps {
   handleClientMessage: (connection: Connection, message: ClientMessage) => Promise<void>;
   /** Lets other instances close an older socket of the same user */
   onUserConnected: (userId: string) => void;
+  /** Whether they have a socket on any instance */
+  isOnline: (userId: string) => Promise<boolean>;
+  /** Their last socket here closed */
+  onUserDisconnected: (userId: string) => void;
 }
 
 export class Gateway {
@@ -112,6 +118,9 @@ export class Gateway {
             return;
           }
           typedReq.wsUser = { userId: user.id, username: user.username };
+          typedReq.standDown =
+            url.searchParams.has("background") &&
+            (this.deps.connectionRegistry.has(user.id) || (await this.deps.isOnline(user.id)));
           callback(true);
         } else {
           logger.warn("WebSocket upgrade rejected: invalid token");
@@ -137,6 +146,20 @@ export class Gateway {
 
     const { userId } = user;
 
+    // Replacing the other socket could pause a live game. Say so in a message:
+    // some proxies swallow close frames.
+    if (typedReq.standDown) {
+      const refusal: ServerMessage = {
+        type: "error",
+        code: "connected_elsewhere",
+        message: "Already connected in another tab or device",
+      };
+      socket.on("error", () => {});
+      socket.send(JSON.stringify(refusal));
+      socket.close(1000, "connected_elsewhere");
+      return;
+    }
+
     const username = user.username;
     const registry = this.deps.connectionRegistry;
 
@@ -148,6 +171,7 @@ export class Gateway {
       onClose: (conn) => {
         const gameId = conn.getCurrentGameId();
         registry.unregister(conn);
+        if (!conn.wasReplaced() && !registry.has(userId)) this.deps.onUserDisconnected(userId);
         // A replacement socket for the same user will re-join; only mark
         // the player as gone if no other socket of theirs took over.
         if (gameId && !conn.wasReplaced() && !registry.has(userId)) {

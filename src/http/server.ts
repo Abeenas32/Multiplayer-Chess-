@@ -6,6 +6,12 @@ import { metricsMiddleware, metricsHandler } from "./plugins/metrics.js";
 import { authRoutes } from "./routes/auth.js";
 import { usersRoutes } from "./routes/users.js";
 import { gamesRoutes } from "./routes/games.js";
+import { friendsRoutes, roomsRoutes } from "./routes/social.js";
+import { ZodError } from "zod";
+import { AppError } from "../lib/errors.js";
+import { FriendService } from "../services/friendService.js";
+import { OnlineService } from "../services/onlineService.js";
+import { createRoomService } from "../services/roomService.js";
 import { leaderboardRoutes } from "./routes/leaderboard.js";
 import { AuthService } from "../services/authService.js";
 import type { Redis } from "ioredis";
@@ -18,6 +24,7 @@ import { getPool } from "../db/client.js";
 
 export interface HttpServerDeps {
   redis: Redis;
+  online?: OnlineService;
 }
 
 // Wrapper to catch async errors and pass to Express error handler
@@ -152,9 +159,18 @@ export function createHttpApp(deps: HttpServerDeps): Express {
   app.use("/users", usersRoutes());
   app.use("/games", gamesRoutes());
   app.use("/leaderboard", leaderboardRoutes());
+  const online = deps.online ?? new OnlineService(deps.redis, "http");
+  app.use("/friends", friendsRoutes(new FriendService(online)));
+  app.use("/rooms", roomsRoutes(createRoomService(deps.redis, online)));
 
   // Error handler
   app.use((error: Error, _request: Request, response: Response, _next: NextFunction) => {
+    if (error instanceof AppError) {
+      return response.status(error.status).send({ error: error.code, message: error.message });
+    }
+    if (error instanceof ZodError) {
+      return response.status(400).send({ error: "validation_error", message: "Invalid input", details: error.flatten() });
+    }
     logger.error({ err: error }, "Unhandled error");
     return response.status(500).send({ error: "internal_error", message: "Internal server error" });
   });
