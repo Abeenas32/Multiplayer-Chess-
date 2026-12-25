@@ -75,8 +75,9 @@ flowchart LR
 ## 3. PostgreSQL Schema (`src/db/schema.ts`)
 
 - **`users`**: `id`, `username` (unique), `password_hash` (nullable for guests), `created_at`
-- **`games`**: `id`, `white_id`, `black_id`, `time_control`, `status`, `result`, `result_reason`, `pgn`, `final_fen`, `started_at`, `ended_at`
+- **`games`**: `id`, `white_id`, `black_id`, `time_control`, `rated`, `status`, `result`, `result_reason`, `pgn`, `final_fen`, `started_at`, `ended_at`
   - Indexes: `(white_id, ended_at DESC)`, `(black_id, ended_at DESC)`
+- **`friendships`**: `user_a`, `user_b`, `requested_by`, `accepted_at` (null while a request) — **PK `(user_a, user_b)`**, ids sorted so a pair has one row
 - **`moves`**: `game_id`, `ply`, `san`, `uci`, `time_spent_ms`, `created_at` — **PK `(game_id, ply)`**
 - **`ratings`**: `user_id`, `time_control_bucket`, `rating`, `deviation`, `volatility`, `games_played`
   - Index: `(time_control_bucket, rating DESC)`
@@ -93,6 +94,10 @@ flowchart LR
 | `game:events:{gameId}` | Pub/Sub | Broadcast game events to all connected instances |
 | `timeouts` | Sorted Set | `member = gameId`, `score = flagDeadlineMs` |
 | `queue:{timeControl}` | Sorted Set | `member = userId`, `score = rating` |
+| `online:{userId}` | String (60s TTL) | Instance holding the user's socket; missing means offline |
+| `room:{code}` | String (JSON, 30 min TTL) | Private room; its game is unrated |
+| `room:{code}:claim` | String (TTL, `NX`) | Who took the seat, or `cancelled`; decides races |
+| `room:of:{userId}` | String (TTL) | The room a user hosts |
 | `refresh:{tokenHash}` | String (TTL) | Hashed refresh token for rotation/revocation |
 | `ratelimit:{key}` | String / Hash | Token bucket counters for HTTP & login brute-force |
 
