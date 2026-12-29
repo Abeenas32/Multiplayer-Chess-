@@ -72,11 +72,11 @@ If a player's socket drops, the opponent receives `opponent.status: "disconnecte
 
 ### Ratings
 
-Ratings use Glicko-2 and are kept separately for each bucket. New players start at 1500, deviation 350, volatility 0.06. A game is rated inside the same transaction that saves it. A unique constraint on `rating_history(game_id, user_id)` means a game can never be rated twice, even if that transaction is retried. Games started from a room are unrated.
+Ratings use Glicko-2 and are kept separately for each bucket. New players start at 1500, deviation 350, volatility 0.06. A game is rated inside the same transaction that saves it. The `rating_history` rows are written first, and are unique per game and player, so saving the same game again changes no ratings. Games started from a room are unrated.
 
 ### Rooms and friends
 
-A **room** is a private, unrated game between two people. The host picks a time control and shares a link (`/room/K7QM2P`) or the 6-character code. Guests can host and join. A room works once and closes after 30 minutes. If two people join at the same moment, a single Redis `SET NX` decides who gets the seat.
+A **room** is a private, unrated game between two people. The host picks a time control and shares a link (`/room/K7QM2P`) or the 6-character code. Guests can host and join. A room works once and closes after 30 minutes. If two people join at the same moment, a single Redis `SET NX` decides who gets the seat. You can't open or join a room, or search for an opponent, while you are in a live game.
 
 **Friends** need a registered account. Send a request by username, or from a player's profile or the end of a game. Friends see when each other are online, and can invite each other straight into a room. "Online" means having the site open: every signed-in page keeps a background socket, which the server refuses if you are already connected elsewhere, so an idle tab never interrupts a live game.
 
@@ -202,6 +202,7 @@ Copy-Item .env.example .env
 | `NODE_ENV` | no | `development` | `development`, `test` or `production` |
 | `LOG_LEVEL` | no | `info` | pino level, or `silent` |
 | `ALLOWED_ORIGINS` | no | | Comma-separated allowlist for CORS and WebSocket origins |
+| `METRICS_TOKEN` | no | | Lets `/metrics` be read in production. At least 16 characters |
 | `INSTANCE_ID` | no | `standalone-<pid>` | Name of this instance when running several |
 
 To create a key pair (the keys go in `.env` on one line, with newlines written as `\n`):
@@ -304,7 +305,7 @@ Every body, path parameter and query is checked with Zod. Errors come back as co
 | `DELETE` | `/rooms/:code` | ✔ | The host closes the room |
 | `GET` | `/health` | | Liveness |
 | `GET` | `/ready` | | Readiness (checks Postgres and Redis) |
-| `GET` | `/metrics` | | Prometheus metrics |
+| `GET` | `/metrics` | token | Prometheus metrics. In production, off unless `METRICS_TOKEN` is set |
 
 ### Example
 
@@ -414,11 +415,13 @@ docker compose exec postgres createdb -U chess chess_test
 | `test/integration/games.test.ts` | 8 | `GET /games/:id` and `GET /games/:id/pgn` against real Postgres |
 | `test/integration/users.test.ts` | 7 | Profiles and cursor-paged game history |
 | `test/integration/leaderboard.test.ts` | 6 | Leaderboard for each bucket and bad input |
-| `test/integration/social.test.ts` | 13 | Friend requests (including crossed ones), online status, room races, invites, unrated games |
+| `test/integration/social.test.ts` | 17 | Friend requests (including crossed ones), online status, room races, invites, unrated games |
 | `test/integration/takeover.test.ts` | 3 | Several instances sharing games |
 | `test/integration/clientIp.test.ts` | 1 | Login limits per visitor behind a proxy |
 | `test/unit/connection.test.ts` | 1 | Telling a replaced socket why it closes |
-| **Total** | **166** | |
+| `test/integration/finishGame.test.ts` | 4 | Game and ratings saved together, rated once, games finishing at the same moment |
+| `test/unit/metrics.test.ts` | 2 | Who can read `/metrics` |
+| **Total** | **176** | |
 
 Before every commit, run:
 
@@ -493,7 +496,7 @@ To check takeover on a running stack, `node test/scale/failover.mjs` crashes and
 - **HTTP rate limits** use token buckets in Redis: login 5 per 15 min, register 5 per 15 min, refresh 20 per 15 min, and other `/auth` routes 100 per 15 min. WebSocket messages have their own limits (see above).
 - **Headers and origins:** `helmet`, CORS and a WebSocket origin check, all driven by `ALLOWED_ORIGINS`. JSON bodies are capped at 1 MB.
 - **Logs** are structured JSON from pino. `src/lib/audit.ts` records events such as startup, shutdown and suspicious activity.
-- **Metrics** are exposed with prom-client at `/metrics`: HTTP request counts and durations, plus app-level counters and gauges.
+- **Metrics** are exposed with prom-client at `/metrics` (open in development; in production set `METRICS_TOKEN`, at least 16 characters, and send it as `Authorization: Bearer <token>`): HTTP request counts and durations, plus app-level counters and gauges.
 
 ---
 
