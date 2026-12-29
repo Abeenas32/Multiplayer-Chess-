@@ -7,7 +7,7 @@ import { logout, useUser } from "../../lib/api";
 import { isGuest } from "../../lib/format";
 import { useFriends } from "../../lib/friends";
 import { useUserId } from "../../lib/session";
-import { socket } from "../../lib/socket";
+import { socket, useSocketStatus } from "../../lib/socket";
 import { activeGame } from "../../lib/storage";
 import { InviteCard, type Invite } from "../social/InviteCard";
 import { Avatar } from "../ui/Avatar";
@@ -43,6 +43,12 @@ export function AppShell() {
 
   // Being signed in anywhere on the site is what "online" means.
   useEffect(() => socket.acquire({ background: true }), []);
+
+  // Updates sent while we were disconnected are gone, so look again.
+  const connected = useSocketStatus() === "open";
+  useEffect(() => {
+    if (connected) void queryClient.invalidateQueries({ queryKey: ["friends"] });
+  }, [connected, queryClient]);
 
   // A match can land just after leaving the queue. Its clock is already
   // running, so go to the board from wherever we are.

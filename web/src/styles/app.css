@@ -650,6 +650,12 @@
     position: relative;
   }
 
+  /* Below the board, which fills the top of the screen */
+  .shell.in-game .invite {
+    top: auto;
+    bottom: 1rem;
+  }
+
   .sidebar nav .count {
     position: absolute;
     top: 0.3rem;

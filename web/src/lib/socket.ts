@@ -18,8 +18,12 @@ const CLOSE_REPLACED = 4000;
 /** Sent just before that close, because some proxies swallow close frames. */
 const REPLACED_CODE = "replaced_by_new_connection";
 const ELSEWHERE_CODE = "connected_elsewhere";
-/** Friends hear we left after 5 seconds, so a page refresh must be back sooner. */
-const FIRST_STANDBY_MS = 2_000;
+/**
+ * After a refresh, "connected elsewhere" is often this page's own old socket:
+ * a proxy can hold it open for several seconds. Ask often at first.
+ */
+const EARLY_STANDBY_MS = 2_000;
+const EARLY_REFUSALS = 5;
 const STANDBY_MS = 15_000;
 const CLOSE_POLICY = 1008;
 const PING_INTERVAL_MS = 10_000;
@@ -220,7 +224,7 @@ export class GameSocket {
     this.setStatus("standby");
     this.retryTimer = setTimeout(
       () => this.connectNow(),
-      this.refusals === 1 ? FIRST_STANDBY_MS : STANDBY_MS,
+      this.refusals <= EARLY_REFUSALS ? EARLY_STANDBY_MS : STANDBY_MS,
     );
   }
 

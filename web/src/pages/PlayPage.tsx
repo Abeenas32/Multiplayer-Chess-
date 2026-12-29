@@ -107,6 +107,7 @@ function Searching({
       socket.onMessage((message) => {
         if (message.type !== "error") return;
         if (message.code === "rate_limit_exceeded") onFail("Too many searches. Wait a minute, then try again.");
+        else if (message.code === "in_game") onFail(message.message);
         else if (message.code === "queue_join_failed") onFail("Couldn't join the queue. Try again.");
       }),
     [onFail],

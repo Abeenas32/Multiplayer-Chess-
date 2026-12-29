@@ -26,7 +26,8 @@ import type {
 import type { GameResult } from "../domain/result.js";
 import { getBucket } from "../domain/rating.js";
 import { createLogger } from "../lib/logger.js";
-import { RedisKeys } from "../redis/keys.js";
+import { GAME_STATE_TTL_SECONDS, RedisKeys } from "../redis/keys.js";
+import { runScript } from "../redis/scripts.js";
 import { getGameActor } from "./gameActor.js";
 import { getGameRegistry, type PersistedClock } from "./gameRegistry.js";
 import { getTimeoutWorker } from "../workers/timeoutWorker.js";
@@ -101,11 +102,21 @@ export class GameService {
       this.pubsub.subscribeToGameEvents(gameId),
       this.pubsub.subscribeToCommands(gameId),
       this.deps.redis.sadd(RedisKeys.gamePlayers(gameId), white.id, black.id),
+      this.deps.redis.set(RedisKeys.gameOf(white.id), gameId, "EX", GAME_STATE_TTL_SECONDS),
+      this.deps.redis.set(RedisKeys.gameOf(black.id), gameId, "EX", GAME_STATE_TTL_SECONDS),
     ]);
 
     trackGameCreated(getBucket(timeControl));
     logger.info({ gameId, white: white.id, black: black.id }, "Game created");
     return game.toSnapshot();
+  }
+
+  /** Whether they have a game whose clock is still running, on any instance. */
+  async isPlaying(userId: string): Promise<boolean> {
+    const gameId = await this.deps.redis.get(RedisKeys.gameOf(userId));
+    if (!gameId) return false;
+    const game = await this.registry.peek(gameId);
+    return game?.toSnapshot().status === "active";
   }
 
   /** game.join / reconnect: verify, attach socket to the game, send full state. */
@@ -345,6 +356,13 @@ export class GameService {
       : { whiteMs: 0, blackMs: 0 };
 
     await getTimeoutWorker().cancel(gameId);
+    // Free both players before they hear the result. Only from this game: they
+    // may have been matched into another since.
+    await Promise.all(
+      [snapshot.white.id, snapshot.black.id].map((id) =>
+        runScript(this.deps.redis, "releaseOwnership", [RedisKeys.gameOf(id)], [gameId]),
+      ),
+    );
 
     const endMessage: ServerGameEndMessage = {
       type: "game.end",
@@ -354,27 +372,29 @@ export class GameService {
     };
     await this.broadcastToGame(gameId, endMessage);
 
-    // Cold storage: one transaction for the game + moves
+    // Cold storage: one transaction for the game, its moves and the ratings
     try {
-      await insertFinishedGame(snapshot, game.toPgn());
+      await insertFinishedGame(
+        snapshot,
+        game.toPgn(),
+        snapshot.rated
+          ? (tx) =>
+              getRatingService().applyGameResult(
+                tx,
+                gameId,
+                snapshot.white.id,
+                snapshot.black.id,
+                snapshot.timeControl,
+                result,
+              )
+          : undefined,
+      );
     } catch (error) {
       // Keep hot state so the game can be inspected/reconciled
       logger.error({ gameId, err: error }, "Failed to persist finished game");
       await this.registry.save(game);
       this.releaseGame(gameId);
       return;
-    }
-
-    if (snapshot.rated) try {
-      await getRatingService().applyGameResult(
-        gameId,
-        snapshot.white.id,
-        snapshot.black.id,
-        snapshot.timeControl,
-        result,
-      );
-    } catch (error) {
-      logger.error({ gameId, err: error }, "Failed to apply rating changes");
     }
 
     const durationSec = (Date.now() - Date.parse(snapshot.startedAt)) / 1000;

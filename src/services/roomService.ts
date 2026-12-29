@@ -40,6 +40,8 @@ export interface RoomView {
   gameId: string | null;
 }
 
+/** Starting another game would leave the opponent waiting on your clock. */
+const finishFirst = (): AppError => new AppError(409, "in_game", "Finish the game you're playing first.");
 const closed = (): AppError => new AppError(404, "room_not_found", "This room is closed.");
 
 export class RoomService {
@@ -50,6 +52,7 @@ export class RoomService {
 
   async create(hostId: string, timeControl: TimeControlBucket, friendId?: string): Promise<RoomView> {
     const host = await this.player(hostId);
+    if (await getGameService().isPlaying(hostId)) throw finishFirst();
     if (friendId) {
       if (!(await areFriends(hostId, friendId))) {
         throw new AppError(403, "not_friends", "You can only invite friends.");
@@ -91,6 +94,13 @@ export class RoomService {
     if (!taken && !(await this.online.isOnline(room.host.id))) {
       // Their clock would run while they aren't looking
       throw new AppError(409, "host_away", `${room.host.username} isn't here right now.`);
+    }
+    if (!taken) {
+      const games = getGameService();
+      if (await games.isPlaying(userId)) throw finishFirst();
+      if (await games.isPlaying(room.host.id)) {
+        throw new AppError(409, "host_in_game", `${room.host.username} is in another game. Try again when it ends.`);
+      }
     }
     const guest = await this.player(userId);
     const claimed = await this.redis.set(RedisKeys.roomClaim(code), userId, "EX", ROOM_TTL_SECONDS, "NX");

@@ -52,6 +52,9 @@ export const RedisKeys = {
   /** room:{code}:claim - Who took the seat, or "cancelled". Set once with NX (String, TTL) */
   roomClaim: (code: string) => `room:${code}:claim`,
 
+  /** game:of:{userId} - The live game a user plays in (String, TTL) */
+  gameOf: (userId: string) => `game:of:${userId}`,
+
   /** room:of:{userId} - Code of the room a user hosts (String, TTL) */
   roomOf: (userId: string) => `room:of:${userId}`,
 

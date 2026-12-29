@@ -2,6 +2,7 @@
  * Prometheus metrics collection for HTTP, WebSocket, and game events.
  * Exposes /metrics endpoint in Prometheus exposition format.
  */
+import { createHash, timingSafeEqual } from "node:crypto";
 import { Registry, Counter, Gauge, Histogram, collectDefaultMetrics } from "prom-client";
 import type { Request, Response, NextFunction, Router } from "express";
 
@@ -326,10 +327,22 @@ export function metricsMiddleware(req: Request, res: Response, next: NextFunctio
   next();
 }
 
+/** Open in development. In production only with METRICS_TOKEN, as `Authorization: Bearer`. */
+function mayReadMetrics(req: Request): boolean {
+  const { METRICS_TOKEN: token, NODE_ENV } = process.env;
+  if (!token) return NODE_ENV !== "production";
+  const digest = (text: string): Buffer => createHash("sha256").update(text).digest();
+  return timingSafeEqual(digest(req.headers.authorization ?? ""), digest(`Bearer ${token}`));
+}
+
 /**
  * Metrics endpoint handler - returns Prometheus exposition format.
  */
-export async function metricsHandler(_req: Request, res: Response): Promise<void> {
+export async function metricsHandler(req: Request, res: Response): Promise<void> {
+  if (!mayReadMetrics(req)) {
+    res.status(404).send({ error: "not_found", message: "Route not found" });
+    return;
+  }
   try {
     res.set("Content-Type", register.contentType);
     const metrics = await register.metrics();

@@ -5,13 +5,13 @@ import { users } from "../../src/db/schema.js";
 import { Game } from "../../src/domain/game.js";
 import { createAccessToken } from "../../src/lib/crypto.js";
 import { createRateLimiter } from "../../src/lib/rateLimiter.js";
-import { RedisKeys } from "../../src/redis/keys.js";
+import { RedisKeys, TIME_CONTROL_BUCKETS } from "../../src/redis/keys.js";
 import { createPubSub, getPubSub } from "../../src/redis/pubsub.js";
 import { createGameActor } from "../../src/services/gameActor.js";
 import { createGameOwnership, getGameOwnership } from "../../src/services/gameOwnership.js";
 import { createGameRegistry } from "../../src/services/gameRegistry.js";
 import { createGameService, getGameService } from "../../src/services/gameService.js";
-import { createMatchmakingService } from "../../src/services/matchmakingService.js";
+import { createMatchmakingService, getMatchmakingService } from "../../src/services/matchmakingService.js";
 import { OnlineService } from "../../src/services/onlineService.js";
 import { createRatingService } from "../../src/services/ratingService.js";
 import { getRoomService } from "../../src/services/roomService.js";
@@ -74,6 +74,8 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   sent = [];
+  // Someone left waiting by a failed test would be matched into the next one
+  await redis().del(...TIME_CONTROL_BUCKETS.map(RedisKeys.queue));
   vi.spyOn(getPubSub(), "publishToUser").mockImplementation((userId, payload) => {
     sent.push({ userId, payload: payload as { type: string } });
     return Promise.resolve();
@@ -200,6 +202,64 @@ describe("rooms", () => {
     expect(hostOnline).toBe(false);
     expect((await call(alex, "post", `/rooms/${code}/join`)).body.error).toBe("host_away");
     expect((await call(sam, "post", `/rooms/${code}/join`)).body.error).toBe("own_room");
+  });
+
+  it("won't take anyone away from a live game, until it ends", async () => {
+    await online(sam, alex);
+    const first = (await create(sam)).body.code;
+    const { gameId } = (await call(alex, "post", `/rooms/${first}/join`)).body;
+    expect((await create(sam)).body.error).toBe("in_game");
+    await online(guest);
+    const second = (await create(guest)).body.code;
+    expect((await call(alex, "post", `/rooms/${second}/join`)).body.error).toBe("in_game");
+    await getGameService().handleResign(alex.id, gameId!);
+    await vi.waitFor(async () => {
+      expect((await call(alex, "post", `/rooms/${second}/join`)).status).toBe(200);
+    });
+    // A host who started playing elsewhere isn't pulled out either
+    const third = (await create(sam)).body.code;
+    await getGameService().createGame(uuidv4(), { id: sam.id, username: "Sam" }, { id: uuidv4(), username: "x" }, {
+      initialMs: 60_000,
+      incrementMs: 0,
+    });
+    const late = await someone("late");
+    expect((await call(late, "post", `/rooms/${third}/join`)).body.error).toBe("host_in_game");
+  });
+
+  it("won't search for a second game either", async () => {
+    await online(sam);
+    const { code } = (await create(sam)).body;
+    const { gameId } = (await call(alex, "post", `/rooms/${code}/join`)).body;
+    const queue = getMatchmakingService();
+    await expect(queue.joinQueue(alex.id, "alex", "blitz")).rejects.toThrow("Finish the game");
+    await getGameService().handleResign(alex.id, gameId!);
+    await queue.joinQueue(alex.id, "alex", "blitz");
+    expect((await queue.getQueueStatus("blitz")).count).toBe(1);
+  });
+
+  it("frees both players before they hear the result, so New game works at once", async () => {
+    await online(sam);
+    const { code } = (await create(sam)).body;
+    const { gameId } = (await call(alex, "post", `/rooms/${code}/join`)).body;
+    const games = getGameService();
+    const playing: boolean[] = [];
+    const publish = getPubSub().publishGameEvent.bind(getPubSub());
+    vi.spyOn(getPubSub(), "publishGameEvent").mockImplementation(async (id, event) => {
+      if (event.type === "game.end") {
+        playing.push(await games.isPlaying(sam.id), await games.isPlaying(alex.id));
+      }
+      return publish(id, event);
+    });
+    await games.handleResign(alex.id, gameId!);
+    expect(playing).toEqual([false, false]);
+  });
+
+  it("keeps a player in one queue at a time", async () => {
+    const queue = getMatchmakingService();
+    await queue.joinQueue(alex.id, "alex", "blitz");
+    await queue.joinQueue(alex.id, "alex", "rapid");
+    expect((await queue.getQueueStatus("blitz")).count).toBe(0);
+    expect((await queue.getQueueStatus("rapid")).count).toBe(1);
   });
 
   it("closes when the host cancels, opens another, or plays elsewhere", async () => {

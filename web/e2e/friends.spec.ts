@@ -1,12 +1,20 @@
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
 import { clickMove, guest, playMoves, square } from "./helpers";
 
 test.afterEach(async ({ browser }) => {
   await Promise.all(browser.contexts().map((context) => context.close()));
 });
 
-async function member(browser: Browser, name: string): Promise<Page> {
-  const page = await (await browser.newContext()).newPage();
+/**
+ * Set WEB_PORT_2 to a site on a second backend to put the two friends on
+ * different server instances.
+ */
+const otherSite = process.env.WEB_PORT_2
+  ? { baseURL: `http://localhost:${process.env.WEB_PORT_2}` }
+  : {};
+
+async function member(browser: Browser, name: string, options: BrowserContextOptions = {}): Promise<Page> {
+  const page = await (await browser.newContext(options)).newPage();
   await page.goto("/register");
   await page.getByLabel("Username").fill(name);
   await page.getByLabel("Password").fill("Correct-horse-9");
@@ -51,7 +59,7 @@ test("a room link starts an unrated game with someone who isn't signed in", asyn
 test("friends see each other online, and can invite, decline and play", async ({ browser }) => {
   test.setTimeout(90_000);
   const id = Date.now();
-  const [sam, alex] = await Promise.all([member(browser, `sam_${id}`), member(browser, `alex_${id}`)]);
+  const [sam, alex] = await Promise.all([member(browser, `sam_${id}`), member(browser, `alex_${id}`, otherSite)]);
 
   await sam.getByRole("link", { name: "Friends" }).click();
   await sam.getByLabel("Add a friend by username").fill(`alex_${id}`);
@@ -99,4 +107,108 @@ test("friends see each other online, and can invite, decline and play", async ({
   await alex.context().close();
   await sam.goto("/friends");
   await expect(sam.getByText("Offline")).toBeVisible({ timeout: 15_000 });
+});
+
+test("the friend buttons work after a game, on a profile and on the friends page", async ({ browser }) => {
+  test.setTimeout(90_000);
+  const id = Date.now();
+  const names = { sam: `sue_${id}`, alex: `ali_${id}` };
+  const [sam, alex] = await Promise.all([member(browser, names.sam), member(browser, names.alex, otherSite)]);
+
+  await sam.goto("/play");
+  await sam.getByRole("button", { name: "Create room" }).click();
+  const code = await sam.locator(".room-code").innerText();
+  await alex.goto("/play");
+  await alex.getByLabel("Have a room code?").fill(code.toLowerCase());
+  await alex.getByRole("button", { name: "Go to room" }).click();
+  await alex.getByRole("button", { name: "Join game" }).click();
+  await boards(sam, alex);
+
+  // After a game
+  await sam.getByRole("button", { name: "Resign" }).click();
+  await sam.getByRole("dialog").getByRole("button", { name: "Resign" }).click();
+  await sam.getByRole("dialog").getByRole("button", { name: "Add friend" }).click();
+  await expect(sam.getByRole("button", { name: "Request sent" })).toBeDisabled();
+  await alex.getByRole("dialog").getByRole("button", { name: "Accept friend request" }).click();
+  await expect(alex.getByRole("button", { name: "Friends", exact: true })).toBeDisabled();
+  await expect(sam.getByRole("button", { name: "Friends", exact: true })).toBeDisabled();
+
+  // Removing asks first, and empties the list on both sides
+  await sam.goto("/friends");
+  await alex.goto("/friends");
+  await expect(alex.getByRole("link", { name: names.sam })).toBeVisible();
+  await sam.getByRole("button", { name: `Remove ${names.alex}` }).click();
+  await sam.getByRole("button", { name: "Keep" }).click();
+  await expect(sam.getByRole("link", { name: names.alex })).toBeVisible();
+  await sam.getByRole("button", { name: `Remove ${names.alex}` }).click();
+  await sam.getByRole("button", { name: "Remove friend" }).click();
+  await expect(sam.getByText("None yet.")).toBeVisible();
+  await expect(alex.getByText("None yet.")).toBeVisible();
+
+  // Declining and cancelling a request
+  const add = async (): Promise<void> => {
+    await sam.getByLabel("Add a friend by username").fill(names.alex);
+    await sam.getByRole("button", { name: "Send request" }).click();
+  };
+  await add();
+  await alex.getByRole("button", { name: "Decline" }).click();
+  await expect(sam.getByText("Waiting for an answer")).toBeHidden();
+  await add();
+  await expect(alex.getByText("Wants to be friends", { exact: true })).toBeVisible();
+  await sam.getByRole("button", { name: "Cancel request" }).click();
+  await expect(alex.getByText("Wants to be friends", { exact: true })).toBeHidden();
+
+  // From a profile, with a request sent while Alex was disconnected
+  let cutOff = false;
+  let drop = (): void => {};
+  await alex.context().routeWebSocket(/\/ws\?/, (ws) => {
+    if (cutOff) return void ws.close({ code: 3001 });
+    ws.connectToServer();
+    drop = () => void ws.close({ code: 3001 });
+  });
+  await alex.reload();
+  await expect(alex.getByText("None yet.")).toBeVisible();
+  await alex.waitForTimeout(3_000); // until the page is connected again
+  cutOff = true;
+  drop();
+  await add();
+  await expect(sam.getByText("Waiting for an answer")).toBeVisible();
+  await expect(alex.getByText("Wants to be friends", { exact: true })).toBeHidden();
+  cutOff = false;
+  await expect(alex.getByText("Wants to be friends", { exact: true })).toBeVisible({ timeout: 20_000 });
+  await alex.getByRole("link", { name: names.sam }).click();
+  await alex.getByRole("button", { name: "Accept friend request" }).click();
+  await expect(alex.getByRole("button", { name: "Friends", exact: true })).toBeVisible();
+
+  // An invite during a game leaves the board alone
+  await sam.goto("/play");
+  await sam.getByRole("button", { name: "Create room" }).click();
+  const link = await sam.getByLabel("Send this link to a friend").inputValue();
+  const stranger = await guest(browser);
+  await stranger.goto(new URL(link).pathname);
+  await stranger.getByRole("button", { name: "Join game" }).click();
+  const game = await boards(sam, stranger);
+  await sam.setViewportSize({ width: 375, height: 740 });
+  await alex.goto("/friends");
+  await alex.getByRole("button", { name: `Invite ${names.sam} to a game` }).click();
+  await alex.getByRole("menuitem", { name: "Rapid" }).click();
+  await expect(sam.locator(".invite")).toBeVisible();
+  const card = (await sam.locator(".invite").boundingBox())!;
+  const board = (await sam.locator(".board").boundingBox())!;
+  expect(card.y).toBeGreaterThanOrEqual(board.y + board.height);
+  await playMoves(game, ["e2e4", "e7e5"]);
+  await expect(sam.locator(".invite").getByRole("button", { name: "Join" })).toBeDisabled();
+  await sam.locator(".invite").getByRole("button", { name: "Decline" }).click();
+  await expect(alex.getByText(`${names.sam} can't play right now`)).toBeVisible();
+  await playMoves(game, ["g1f3", "b8c6"]);
+
+  // Join unlocks once the game is over
+  await alex.getByRole("button", { name: `Invite ${names.sam} to a game` }).click();
+  await alex.getByRole("menuitem", { name: "Rapid" }).click();
+  await expect(sam.locator(".invite")).toBeVisible();
+  await stranger.getByRole("button", { name: "Resign" }).click();
+  await stranger.getByRole("dialog").getByRole("button", { name: "Resign" }).click();
+  await sam.getByRole("button", { name: "Review game" }).click();
+  await sam.locator(".invite").getByRole("button", { name: "Join" }).click();
+  await boards(sam, alex);
 });

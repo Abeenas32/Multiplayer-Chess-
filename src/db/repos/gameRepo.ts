@@ -1,4 +1,4 @@
-import { getDb } from "../client.js";
+import { getDb, type Transaction } from "../client.js";
 import { games, moves, type Game, type NewGame, type Move, type NewMove } from "../schema.js";
 import { eq, desc, and, lt, or } from "drizzle-orm";
 import type { GameSnapshot } from "../../domain/types.js";
@@ -17,12 +17,13 @@ export async function getGameById(id: string): Promise<Game | null> {
 }
 
 /**
- * Atomically persist a finished game, all its moves, and rating changes
- * in a single transaction. This is called exactly once per game at completion.
+ * Persist a finished game and all its moves in one transaction. `rate` runs
+ * inside it, so a crash can't leave a saved game without its rating changes.
  */
 export async function insertFinishedGame(
   snapshot: GameSnapshot,
   pgn: string,
+  rate?: (tx: Transaction) => Promise<void>,
 ): Promise<void> {
   const db = getDb();
 
@@ -67,6 +68,8 @@ export async function insertFinishedGame(
       }));
       await tx.insert(moves).values(moveValues).onConflictDoNothing();
     }
+
+    await rate?.(tx);
   });
 }
 

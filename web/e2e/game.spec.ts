@@ -158,6 +158,16 @@ test("cancelling a search leaves the queue on the server", async ({ browser }) =
   await waiting.getByRole("button", { name: "Cancel search" }).click();
 });
 
+test("searching during a live game sends you back to it", async ({ browser }) => {
+  const { white } = await startGame(browser);
+  await white.goto("/play");
+  await queue(white);
+  await expect(white.getByText("Finish the game you're playing first.")).toBeVisible();
+  await white.getByRole("link", { name: "Return to game" }).click();
+  await clickMove(white, "e2e4");
+  await expect(white.getByRole("button", { name: "e4", exact: true })).toBeVisible();
+});
+
 test("a phone can play by touch without sideways scrolling", async ({ browser }) => {
   const { white, black } = await startGame(browser, {
     viewport: { width: 320, height: 640 },

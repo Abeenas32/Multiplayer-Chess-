@@ -15,6 +15,8 @@ const envSchema = z.strictObject({
   INSTANCE_ID: z.string().optional(),
   // Set only if the proxy in front always overwrites this header; clients can fake it otherwise
   CLIENT_IP_HEADER: z.string().optional(),
+  // Needed to read /metrics; without it the page is off in production
+  METRICS_TOKEN: z.string().min(16).optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -37,6 +39,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     ALLOWED_ORIGINS: source.ALLOWED_ORIGINS,
     INSTANCE_ID: source.INSTANCE_ID,
     CLIENT_IP_HEADER: source.CLIENT_IP_HEADER,
+    METRICS_TOKEN: source.METRICS_TOKEN,
   };
 
   const parsed = envSchema.safeParse(candidate);

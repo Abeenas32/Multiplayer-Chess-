@@ -1,7 +1,6 @@
-import { getDb } from "../client.js";
+import { getDb, type Transaction } from "../client.js";
 import { ratings, ratingHistory, users, type Rating, type NewRating, type NewRatingHistory, timeControlBucket } from "../schema.js";
-import { eq, and, desc } from "drizzle-orm";
-import { sql } from "drizzle-orm";
+import { eq, and, desc, inArray, sql } from "drizzle-orm";
 
 /**
  * Volatility is stored (and exposed by the REST API) as an integer x 1000:
@@ -17,8 +16,11 @@ const toStored = (r: { rating: number; deviation: number; volatility: number }) 
   volatility: toStoredVolatility(r.volatility),
 });
 
-export async function getRating(userId: string, bucket: string): Promise<Rating | null> {
-  const db = getDb();
+export async function getRating(
+  userId: string,
+  bucket: string,
+  db: Transaction | ReturnType<typeof getDb> = getDb(),
+): Promise<Rating | null> {
   const [rating] = await db
     .select()
     .from(ratings)
@@ -46,85 +48,62 @@ export async function upsertRating(input: NewRating): Promise<Rating> {
   return rating;
 }
 
+type Bucket = (typeof timeControlBucket.enumValues)[number];
+type RatingValues = Parameters<typeof toStored>[0];
+
+export interface RatingChange {
+  userId: string;
+  before: RatingValues;
+  after: RatingValues;
+}
+
 /**
- * Atomically apply rating changes for both players and record history.
- * The unique constraint on (game_id, user_id) in rating_history ensures idempotency:
- * if this function is called twice for the same game, the second call will fail
- * on the history insert, making the whole transaction roll back - a no-op.
+ * Hold both players until the transaction ends, so another game can't read a
+ * rating we are about to change. Always in id order, so two can't deadlock.
+ */
+export async function lockPlayers(tx: Transaction, userIds: string[]): Promise<void> {
+  await tx
+    .select({ id: users.id })
+    .from(users)
+    .where(inArray(users.id, userIds))
+    .orderBy(users.id)
+    .for("no key update");
+}
+
+/**
+ * Record the changes and apply them. The history rows go first: they are unique
+ * per game and player, so if they already exist the game was rated before and
+ * nothing changes. Returns false in that case.
  */
 export async function applyRatingChanges(
+  tx: Transaction,
   gameId: string,
-  whiteId: string,
-  blackId: string,
-  bucket: string,
-  whiteBefore: { rating: number; deviation: number; volatility: number },
-  whiteAfter: { rating: number; deviation: number; volatility: number },
-  blackBefore: { rating: number; deviation: number; volatility: number },
-  blackAfter: { rating: number; deviation: number; volatility: number },
-): Promise<void> {
-  const db = getDb();
+  bucket: Bucket,
+  changes: RatingChange[],
+): Promise<boolean> {
+  const history: NewRatingHistory[] = changes.map(({ userId, before, after }) => ({
+    userId,
+    gameId,
+    before: toStored(before),
+    after: toStored(after),
+  }));
+  const recorded = await tx
+    .insert(ratingHistory)
+    .values(history)
+    .onConflictDoNothing()
+    .returning({ userId: ratingHistory.userId });
+  if (recorded.length === 0) return false;
 
-  await db.transaction(async (tx) => {
-    // Update white's rating
+  for (const { userId, after } of changes) {
     await tx
       .insert(ratings)
-      .values({
-        userId: whiteId,
-        timeControlBucket: bucket as (typeof timeControlBucket.enumValues)[number],
-        rating: whiteAfter.rating,
-        deviation: whiteAfter.deviation,
-        volatility: toStoredVolatility(whiteAfter.volatility),
-        gamesPlayed: 1, // We don't track incremental games here; the service layer handles it
-      })
+      .values({ userId, timeControlBucket: bucket, ...toStored(after), gamesPlayed: 1 })
       .onConflictDoUpdate({
         target: [ratings.userId, ratings.timeControlBucket],
-        set: {
-          rating: whiteAfter.rating,
-          deviation: whiteAfter.deviation,
-          volatility: toStoredVolatility(whiteAfter.volatility),
-          gamesPlayed: sql`${ratings.gamesPlayed} + 1`,
-        },
+        set: { ...toStored(after), gamesPlayed: sql`${ratings.gamesPlayed} + 1` },
       });
-
-    // Update black's rating
-    await tx
-      .insert(ratings)
-      .values({
-        userId: blackId,
-        timeControlBucket: bucket as (typeof timeControlBucket.enumValues)[number],
-        rating: blackAfter.rating,
-        deviation: blackAfter.deviation,
-        volatility: toStoredVolatility(blackAfter.volatility),
-        gamesPlayed: 1,
-      })
-      .onConflictDoUpdate({
-        target: [ratings.userId, ratings.timeControlBucket],
-        set: {
-          rating: blackAfter.rating,
-          deviation: blackAfter.deviation,
-          volatility: toStoredVolatility(blackAfter.volatility),
-          gamesPlayed: sql`${ratings.gamesPlayed} + 1`,
-        },
-      });
-
-    // Record history for both players (unique constraint on game_id + user_id prevents double-processing)
-    const historyEntries: NewRatingHistory[] = [
-      {
-        userId: whiteId,
-        gameId,
-        before: toStored(whiteBefore),
-        after: toStored(whiteAfter),
-      },
-      {
-        userId: blackId,
-        gameId,
-        before: toStored(blackBefore),
-        after: toStored(blackAfter),
-      },
-    ];
-
-    await tx.insert(ratingHistory).values(historyEntries).onConflictDoNothing();
-  });
+  }
+  return true;
 }
 
 export interface RatingHistoryEntry {

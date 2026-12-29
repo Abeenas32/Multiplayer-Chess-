@@ -144,7 +144,7 @@ export function createHttpApp(deps: HttpServerDeps): Express {
     response.status(200).send({ status: "ready" });
   }));
 
-  // Prometheus metrics (no auth required)
+  // Prometheus metrics (needs METRICS_TOKEN in production)
   app.get("/metrics", (request: Request, response: Response) => {
     void metricsHandler(request, response);
   });

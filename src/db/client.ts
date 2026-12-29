@@ -28,6 +28,9 @@ export function createDb(databaseUrl: string): NodePgDatabase<typeof schema> {
   return db;
 }
 
+/** The database, or a transaction already open on it. */
+export type Transaction = Parameters<Parameters<NodePgDatabase<typeof schema>["transaction"]>[0]>[0];
+
 export function getDb(): NodePgDatabase<typeof schema> {
   if (!db) {
     throw new Error("Database not initialized. Call createDb() first.");

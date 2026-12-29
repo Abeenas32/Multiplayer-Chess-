@@ -1,8 +1,9 @@
 import { useEffect } from "react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { TIME_CONTROLS } from "../../lib/format";
 import { declineRoom, useRoom } from "../../lib/friends";
 import type { ServerMessage } from "../../lib/protocol";
+import { activeGame } from "../../lib/storage";
 import { Button } from "../ui/Button";
 
 export type Invite = Extract<ServerMessage, { type: "room.invite" }>;
@@ -13,6 +14,8 @@ export function InviteCard({ invite, onClose }: { invite: Invite; onClose: () =>
   const { code, from, timeControl } = invite;
   const room = useRoom(code);
   // Cancelled, expired, or answered in another tab
+  const { pathname } = useLocation();
+  const playing = activeGame.use() !== null && pathname.startsWith("/game/");
   const over = room.isError || Boolean(room.data?.gameId);
   useEffect(() => {
     if (over) onClose();
@@ -25,11 +28,12 @@ export function InviteCard({ invite, onClose }: { invite: Invite; onClose: () =>
         <strong>{from.username}</strong> invites you to a game
       </p>
       <p className="muted">
-        {name} {clock}, unrated
+        {name} {clock}, unrated.{playing && " Finish your game to join."}
       </p>
       <div className="dialog-actions">
         <Button
           variant="primary"
+          disabled={playing}
           onClick={() => {
             onClose();
             void navigate(`/room/${code}`, { state: { join: true } });

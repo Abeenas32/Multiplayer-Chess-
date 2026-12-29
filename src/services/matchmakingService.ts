@@ -3,6 +3,7 @@
  * Handles queue join/leave, match finding, and player pairing using Redis + Lua.
  */
 import type { Redis } from "ioredis";
+import { AppError } from "../lib/errors.js";
 import { createLogger } from "../lib/logger.js";
 import { RedisKeys, TIME_CONTROL_BUCKETS, type TimeControlBucket } from "../redis/keys.js";
 import { getGameService } from "./gameService.js";
@@ -77,9 +78,16 @@ export class MatchmakingService {
     return this.ratingWindows[bucket].expanded;
   }
 
-  /** Join matchmaking queue */
+  /**
+   * Join matchmaking queue. Refused during a live game, whose opponent would be
+   * left waiting on a clock.
+   */
   async joinQueue(userId: string, username: string, timeControl: string): Promise<void> {
     const bucket = this.getBucket(timeControl);
+    if (await getGameService().isPlaying(userId)) {
+      throw new AppError(409, "in_game", "Finish the game you're playing first.");
+    }
+    await this.leaveQueue(userId); // one search at a time, or both could find a game
     const waitingKey = RedisKeys.queue(bucket);
     const playersPrefix = RedisKeys.queue(bucket) + ":players:";
 

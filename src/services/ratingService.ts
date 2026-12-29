@@ -3,7 +3,14 @@
  * Orchestrates Glicko-2 rating updates at game end.
  */
 import { getBucket, glicko2Update, type GlickoRating } from "../domain/rating.js";
-import { getRating, applyRatingChanges, fromStoredVolatility } from "../db/repos/ratingRepo.js";
+import {
+  applyRatingChanges,
+  fromStoredVolatility,
+  getRating,
+  lockPlayers,
+  type RatingChange,
+} from "../db/repos/ratingRepo.js";
+import type { Transaction } from "../db/client.js";
 import type { TimeControl } from "../domain/types.js";
 import { createLogger } from "../lib/logger.js";
 import type { GameResultCode, GameEndReason } from "../domain/result.js";
@@ -16,9 +23,12 @@ type GameResult = {
   winner: "w" | "b" | null;
 };
 
+const NEW_PLAYER: GlickoRating = { rating: 1500, deviation: 350, volatility: 0.06 };
+
 export class RatingService {
-  /** Apply rating changes for a finished game */
+  /** Rate a finished game inside the transaction that saves it. Repeating it changes nothing. */
   async applyGameResult(
+    tx: Transaction,
     gameId: string,
     whiteId: string,
     blackId: string,
@@ -26,56 +36,32 @@ export class RatingService {
     result: GameResult,
   ): Promise<void> {
     const bucket = getBucket(timeControl);
+    const current = async (userId: string): Promise<GlickoRating> => {
+      const stored = await getRating(userId, bucket, tx);
+      if (!stored) return NEW_PLAYER;
+      const { rating, deviation, volatility } = stored;
+      return { rating, deviation, volatility: fromStoredVolatility(volatility) };
+    };
 
-    // Load current ratings
-    const whiteRatingData = await getRating(whiteId, bucket);
-    const blackRatingData = await getRating(blackId, bucket);
-
-    const whiteRating: GlickoRating = whiteRatingData
-      ? { rating: whiteRatingData.rating, deviation: whiteRatingData.deviation, volatility: fromStoredVolatility(whiteRatingData.volatility) }
-      : { rating: 1500, deviation: 350, volatility: 0.06 };
-
-    const blackRating: GlickoRating = blackRatingData
-      ? { rating: blackRatingData.rating, deviation: blackRatingData.deviation, volatility: fromStoredVolatility(blackRatingData.volatility) }
-      : { rating: 1500, deviation: 350, volatility: 0.06 };
-
-    // Compute scores
-    const whiteScore: 1 | 0.5 | 0 = result.result === "1-0" ? 1 : result.result === "0-1" ? 0 : 0.5;
-    const blackScore: 1 | 0.5 | 0 = 1 - whiteScore as 1 | 0.5 | 0;
-
-    // Store before states for history
-    const whiteBefore = { rating: whiteRating.rating, deviation: whiteRating.deviation, volatility: whiteRating.volatility };
-    const blackBefore = { rating: blackRating.rating, deviation: blackRating.deviation, volatility: blackRating.volatility };
-
-    // Apply Glicko-2 update
-    const updatedWhite = glicko2Update(whiteRating, [{ opponentRating: blackRating, score: whiteScore }]);
-    const updatedBlack = glicko2Update(blackRating, [{ opponentRating: whiteRating, score: blackScore }]);
-
-    // Atomic DB update with idempotency (unique constraint on rating_history)
-    await applyRatingChanges(
-      gameId,
-      whiteId,
-      blackId,
-      bucket,
-      whiteBefore,
-      { rating: updatedWhite.rating, deviation: updatedWhite.deviation, volatility: updatedWhite.volatility },
-      blackBefore,
-      { rating: updatedBlack.rating, deviation: updatedBlack.deviation, volatility: updatedBlack.volatility },
-    );
-
-    logger.info(
+    await lockPlayers(tx, [whiteId, blackId]);
+    const white = await current(whiteId);
+    const black = await current(blackId);
+    const score = result.winner === null ? 0.5 : result.winner === "w" ? 1 : 0;
+    const changes: RatingChange[] = [
       {
-        gameId,
-        whiteId,
-        blackId,
-        bucket,
-        whiteBefore,
-        whiteAfter: updatedWhite,
-        blackBefore,
-        blackAfter: updatedBlack,
+        userId: whiteId,
+        before: white,
+        after: glicko2Update(white, [{ opponentRating: black, score }]),
       },
-      "Ratings updated",
-    );
+      {
+        userId: blackId,
+        before: black,
+        after: glicko2Update(black, [{ opponentRating: white, score: (1 - score) as 0 | 0.5 | 1 }]),
+      },
+    ];
+
+    const applied = await applyRatingChanges(tx, gameId, bucket, changes);
+    logger.info({ gameId, bucket, changes }, applied ? "Ratings updated" : "Game was already rated");
   }
 }
 
@@ -95,14 +81,3 @@ export function getRatingService(): RatingService {
   }
   return ratingServiceInstance;
 }
-
-// Export for handlers
-export const ratingService = {
-  applyGameResult: (
-    gameId: string,
-    whiteId: string,
-    blackId: string,
-    timeControl: TimeControl,
-    result: GameResult,
-  ) => getRatingService().applyGameResult(gameId, whiteId, blackId, timeControl, result),
-};

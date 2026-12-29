@@ -122,13 +122,16 @@ describe("GameSocket", () => {
       expect(latest().url).toContain("background=1");
       refuse();
       expect(socket.getStatus()).toBe("standby");
-      await wait(2_500); // soon enough that a refresh doesn't look like leaving
-      expect(FakeWebSocket.all).toHaveLength(2);
-      refuse();
+      // A refresh can meet its own old socket for a while, so ask often at first
+      for (let tries = 2; tries <= 6; tries += 1) {
+        await wait(2_100);
+        expect(FakeWebSocket.all).toHaveLength(tries);
+        refuse();
+      }
       await wait(10_000);
-      expect(FakeWebSocket.all).toHaveLength(2);
+      expect(FakeWebSocket.all).toHaveLength(6);
       await wait(6_000);
-      expect(FakeWebSocket.all).toHaveLength(3);
+      expect(FakeWebSocket.all).toHaveLength(7);
       latest().say({ type: "auth.ok", userId: "u", username: "n" });
       expect(socket.getStatus()).toBe("open");
     });

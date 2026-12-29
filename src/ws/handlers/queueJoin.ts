@@ -4,6 +4,7 @@
  */
 import type { Connection } from "../connection.js";
 import type { ClientQueueJoinMessage } from "../protocol.js";
+import { AppError } from "../../lib/errors.js";
 import { createLogger } from "../../lib/logger.js";
 import { getRoomService } from "../../services/roomService.js";
 import { matchmakingService } from "../../services/matchmakingService.js";
@@ -23,6 +24,10 @@ export async function handleQueueJoin(
     await getRoomService().closeRoomOf(userId);
     await matchmakingService.joinQueue(userId, username, message.timeControl);
   } catch (error) {
+    if (error instanceof AppError) {
+      connection.sendError(error.code, error.message);
+      return;
+    }
     logger.error({ userId, err: error }, "Failed to join queue");
     connection.sendError("queue_join_failed", "Failed to join matchmaking queue");
   }
