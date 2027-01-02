@@ -10,10 +10,10 @@ All endpoints validate params/query/body with Zod (`src/http/schemas.ts`) and ma
 - `POST /auth/refresh` — `{ refreshToken }` → rotates refresh token; replaying old token fails
 - `POST /auth/logout` — revokes refresh token in Redis (requires auth)
 - `GET /users/:id` — profile and ratings
-- `GET /users/:id/games?cursor=` — keyset-paginated finished games (`WHERE ended_at < $cursor`)
+- `GET /users/:id/games?cursor=` — keyset-paginated finished games (`WHERE ended_at < $cursor`), each with `moveCount` but not its moves
 - `GET /games/:id` — finished game metadata + moves
 - `GET /games/:id/pgn` — PGN export
-- `GET /leaderboard?bucket=blitz` — top players for bucket (`bullet | blitz | rapid`)
+- `GET /leaderboard?bucket=blitz` — top players for bucket (`bullet | blitz | rapid`), up to 30 s old
 - `GET /friends` — `{ friends: [{ id, username, online }], incoming, outgoing }` (registered accounts)
 - `POST /friends/requests` — `{ username }` or `{ userId }` → `{ status: "requested" | "friends" }`; asking someone who already asked you accepts
 - `POST /friends/:id/accept`, `DELETE /friends/:id` — accept; decline, cancel or remove

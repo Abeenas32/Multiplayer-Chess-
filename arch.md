@@ -97,6 +97,7 @@ flowchart LR
 | `online:{userId}` | String (60s TTL) | Instance holding the user's socket; missing means offline |
 | `room:{code}` | String (JSON, 30 min TTL) | Private room; its game is unrated |
 | `room:{code}:claim` | String (TTL, `NX`) | Who took the seat, or `cancelled`; decides races |
+| `leaderboard:{bucket}` | String (JSON, 30 s TTL) | The leaderboard as sent to clients |
 | `game:of:{userId}` | String (TTL) | The game a user last started; rooms are refused while it is live |
 | `room:of:{userId}` | String (TTL) | The room a user hosts |
 | `refresh:{tokenHash}` | String (TTL) | Hashed refresh token for rotation/revocation |

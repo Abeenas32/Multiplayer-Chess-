@@ -72,7 +72,7 @@ If a player's socket drops, the opponent receives `opponent.status: "disconnecte
 
 ### Ratings
 
-Ratings use Glicko-2 and are kept separately for each bucket. New players start at 1500, deviation 350, volatility 0.06. A game is rated inside the same transaction that saves it. The `rating_history` rows are written first, and are unique per game and player, so saving the same game again changes no ratings. Games started from a room are unrated.
+Ratings use Glicko-2 and are kept separately for each bucket. New players start at 1500, deviation 350, volatility 0.06. A game is rated inside the same transaction that saves it. The `rating_history` rows are written first, and are unique per game and player, so saving the same game again changes no ratings. If Postgres is down when a game ends, the game stays in Redis and is tried again until it is saved, for up to 24 hours. Games started from a room are unrated.
 
 ### Rooms and friends
 
@@ -290,10 +290,10 @@ Every body, path parameter and query is checked with Zod. Errors come back as co
 | `POST` | `/auth/refresh` | | `{ refreshToken }` → a new pair. The old refresh token stops working |
 | `POST` | `/auth/logout` | ✔ | Revokes the refresh token |
 | `GET` | `/users/:id` | | Profile and ratings |
-| `GET` | `/users/:id/games?cursor=` | | Finished games, newest first, paged with a cursor (`ended_at < cursor`, no `OFFSET`) |
+| `GET` | `/users/:id/games?cursor=` | | Finished games, newest first, paged with a cursor (`ended_at < cursor`, no `OFFSET`). Has `moveCount`, not the moves |
 | `GET` | `/games/:id` | | A finished game and its moves |
 | `GET` | `/games/:id/pgn` | | The game as PGN |
-| `GET` | `/leaderboard?bucket=blitz` | | Top players for `bullet`, `blitz` or `rapid` |
+| `GET` | `/leaderboard?bucket=blitz` | | Top players for `bullet`, `blitz` or `rapid`, cached for 30 seconds |
 | `GET` | `/friends` | ✔ | Friends (with `online`), and requests in both directions |
 | `POST` | `/friends/requests` | ✔ | `{ username }` or `{ userId }`. Accepts if they already asked you |
 | `POST` | `/friends/:id/accept` | ✔ | Accept a request |
@@ -413,15 +413,18 @@ docker compose exec postgres createdb -U chess chess_test
 | `test/unit/logger.test.ts` | 4 | Logger setup and levels |
 | `test/unit/health.test.ts` | 3 | `GET /health` when the service is up and when it is down |
 | `test/integration/games.test.ts` | 8 | `GET /games/:id` and `GET /games/:id/pgn` against real Postgres |
-| `test/integration/users.test.ts` | 7 | Profiles and cursor-paged game history |
-| `test/integration/leaderboard.test.ts` | 6 | Leaderboard for each bucket and bad input |
-| `test/integration/social.test.ts` | 17 | Friend requests (including crossed ones), online status, room races, invites, unrated games |
+| `test/integration/users.test.ts` | 9 | Profiles and cursor-paged game history |
+| `test/integration/leaderboard.test.ts` | 8 | Leaderboard for each bucket, its cache, and bad input |
+| `test/integration/social.test.ts` | 20 | Friend requests (including crossed ones), online status, room races, invites, unrated games, saving again after a database failure |
 | `test/integration/takeover.test.ts` | 3 | Several instances sharing games |
 | `test/integration/clientIp.test.ts` | 1 | Login limits per visitor behind a proxy |
 | `test/unit/connection.test.ts` | 1 | Telling a replaced socket why it closes |
 | `test/integration/finishGame.test.ts` | 4 | Game and ratings saved together, rated once, games finishing at the same moment |
 | `test/unit/metrics.test.ts` | 2 | Who can read `/metrics` |
-| **Total** | **176** | |
+| `test/integration/database.test.ts` | 2 | Time limits on slow queries and a full connection pool |
+| `test/integration/auth.test.ts` | 8 | Accounts, guests, sign-in limits, refresh tokens that work once, signing out |
+| `test/integration/server.test.ts` | 11 | The whole server over real WebSockets: who may connect, junk and floods, a full game, cheating attempts, draws, the clock, coming back |
+| **Total** | **204** | |
 
 Before every commit, run:
 
@@ -443,7 +446,7 @@ CI runs the same three commands, plus a build check, on every push and pull requ
 
 ## Benchmarks
 
-> **No numbers have been measured yet.** The project rule is that no performance or scale figure goes in this README until it has been measured and written to `test/load/results.md`. The table below lists what will be measured. Each cell stays empty until there is a real result.
+> **No load test has been run yet.** Single-request times for three pages are in [`test/load/results.md`](test/load/results.md): a page of game history went from 22 queries and 178 KB to 2 queries and 15 KB. The project rule is that no performance or scale figure goes in this README until it has been measured and written to `test/load/results.md`. The table below lists what will be measured. Each cell stays empty until there is a real result.
 
 | Metric | How it will be measured | Result |
 |---|---|---|
