@@ -7,7 +7,15 @@ let db: NodePgDatabase<typeof schema> | null = null;
 
 export function createPool(databaseUrl: string): Pool {
   if (pool) return pool;
-  pool = new Pool({ connectionString: databaseUrl, max: 10 });
+  // Without limits, one stuck query or a dead database leaves requests waiting forever
+  pool = new Pool({
+    connectionString: databaseUrl,
+    max: 10,
+    connectionTimeoutMillis: 5_000,
+    statement_timeout: 10_000,
+    query_timeout: 15_000, // for when the server itself has stopped answering
+    keepAlive: true,
+  });
   pool.on("error", (error: Error) => {
     console.error("postgres pool error", error);
   });

@@ -1,6 +1,6 @@
 import { getDb, type Transaction } from "../client.js";
 import { games, moves, type Game, type NewGame, type Move, type NewMove } from "../schema.js";
-import { eq, desc, and, lt, or } from "drizzle-orm";
+import { eq, desc, and, getTableColumns, lt, or, sql } from "drizzle-orm";
 import type { GameSnapshot } from "../../domain/types.js";
 
 export async function createGame(input: NewGame): Promise<Game> {
@@ -76,17 +76,21 @@ export async function insertFinishedGame(
 /**
  * Keyset pagination for user's finished games.
  * Returns games where ended_at < cursor (or all if cursor undefined), ordered by ended_at DESC.
+ * Moves are only counted: a list doesn't show them, and there can be hundreds per game.
  */
 export async function listGamesByUser(
   userId: string,
   options: { limit?: number; cursor?: Date } = {},
-): Promise<Game[]> {
+): Promise<(Game & { moveCount: number })[]> {
   const { limit = 20, cursor } = options;
   const db = getDb();
 
   // Filter by player in SQL; served by (white_id, ended_at) / (black_id, ended_at)
   return db
-    .select()
+    .select({
+      ...getTableColumns(games),
+      moveCount: sql<number>`(SELECT count(*)::int FROM moves WHERE moves.game_id = games.id)`,
+    })
     .from(games)
     .where(
       and(

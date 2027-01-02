@@ -5,8 +5,9 @@ import type { NewUser, User } from "../schema.js";
 
 export async function createUser(input: NewUser): Promise<User> {
   const db = getDb();
-  const [user] = await db.insert(users).values(input).returning();
-  if (!user) throw new Error("Failed to create user");
+  const [user] = await db.insert(users).values(input).onConflictDoNothing({ target: users.username }).returning();
+  // Looking first isn't enough: someone else can take the name in between
+  if (!user) throw new Error("username_taken");
   return user;
 }
 

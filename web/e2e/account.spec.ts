@@ -39,6 +39,16 @@ test("settings change the board and survive a refresh", async ({ page }) => {
   await expect(page.locator(".mini-board")).toHaveAttribute("data-theme", "walnut");
 });
 
+test("a tab left open during an update reloads once to get the new pages", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(() => Object.assign(window, { old: true }));
+  const fail = () =>
+    page.evaluate(() => window.dispatchEvent(new Event("vite:preloadError", { cancelable: true })));
+  await Promise.all([page.waitForEvent("load"), fail()]);
+  expect(await page.evaluate(() => "old" in window)).toBe(false);
+  expect(await fail()).toBe(true); // not stopped again, so the error page would show
+});
+
 test("unknown addresses, players and games explain themselves", async ({ page }) => {
   await page.goto("/nowhere");
   await expect(page.getByRole("heading", { name: "Illegal move" })).toBeVisible();

@@ -12,7 +12,7 @@ import { createGateway } from "./ws/gateway.js";
 import { ConnectionRegistry } from "./ws/connectionRegistry.js";
 import { createGameActor } from "./services/gameActor.js";
 import { createGameRegistry } from "./services/gameRegistry.js";
-import { createGameService } from "./services/gameService.js";
+import { createGameService, getGameService } from "./services/gameService.js";
 import { ONLINE_REFRESH_MS, OnlineService } from "./services/onlineService.js";
 import { createMatchmakingService } from "./services/matchmakingService.js";
 import { createTimeoutWorker, getTimeoutWorker } from "./workers/timeoutWorker.js";
@@ -209,7 +209,8 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
     connectionRegistry.get(userId)?.sendServerMessage(payload as ServerMessage);
   });
 
-  const resubscribe = async (gameId: string): Promise<void> => {
+  const resume = async (gameId: string): Promise<void> => {
+    if (await getGameService().saveIfFinished(gameId)) return;
     await pubsub.subscribeToGameEvents(gameId);
     await pubsub.subscribeToCommands(gameId);
     logger.info({ gameId }, "Re-subscribed to pub/sub for recovered game");
@@ -223,18 +224,18 @@ export async function startServer(env: Env, logger: Logger): Promise<RunningServ
     }
     if (msg.type === "instance.shutdown" || msg.type === "ownership.recover") {
       logger.info({ from: msg.instanceId, type: msg.type }, "Recovery requested by peer");
-      await gameOwnership.recoverOrphaned(resubscribe);
+      await gameOwnership.recoverOrphaned(resume);
     }
   });
   await pubsub.subscribeToControl();
 
   // Take over games whose owner died: once at boot, then periodically
-  const recovered = await gameOwnership.recoverOrphaned(resubscribe);
+  const recovered = await gameOwnership.recoverOrphaned(resume);
   if (recovered.length > 0) {
     logger.info({ recovered, count: recovered.length }, "Recovered orphaned games on startup");
   }
   const recoveryTimer = setInterval(() => {
-    void gameOwnership.recoverOrphaned(resubscribe);
+    void gameOwnership.recoverOrphaned(resume);
   }, ORPHAN_SCAN_INTERVAL_MS);
   recoveryTimer.unref();
   const onlineTimer = setInterval(() => {

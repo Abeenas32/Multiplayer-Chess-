@@ -1,7 +1,7 @@
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { getUserById } from "../../db/repos/userRepo.js";
-import { listGamesByUser, getGameMoves } from "../../db/repos/gameRepo.js";
-import { getRating, getRatingHistory } from "../../db/repos/ratingRepo.js";
+import { listGamesByUser } from "../../db/repos/gameRepo.js";
+import { getRatings, getRatingHistory } from "../../db/repos/ratingRepo.js";
 import { userIdParamSchema, userGamesQuerySchema } from "../schemas.js";
 
 // Wrapper to catch async errors and pass to Express error handler
@@ -44,31 +44,26 @@ export function usersRoutes(): Router {
     validateParams(userIdParamSchema),
     asyncHandler(async (request: Request, response: Response) => {
       const { id } = userIdParamSchema.parse(request.params);
-      const user = await getUserById(id);
+      const [user, ratings, ratingHistory] = await Promise.all([
+        getUserById(id),
+        getRatings(id),
+        getRatingHistory(id, { limit: 10 }),
+      ]);
 
       if (!user) {
         response.status(404).send({ error: "not_found", message: "User not found" });
         return;
       }
 
-      // Get ratings for all buckets
-      const [bulletRating, blitzRating, rapidRating] = await Promise.all([
-        getRating(id, "bullet"),
-        getRating(id, "blitz"),
-        getRating(id, "rapid"),
-      ]);
-
-      // Get rating history
-      const ratingHistory = await getRatingHistory(id, { limit: 10 });
-
+      const ratingIn = (bucket: string) => ratings.find((rating) => rating.timeControlBucket === bucket) ?? null;
       response.send({
         id: user.id,
         username: user.username,
         createdAt: user.createdAt,
         ratings: {
-          bullet: bulletRating ?? null,
-          blitz: blitzRating ?? null,
-          rapid: rapidRating ?? null,
+          bullet: ratingIn("bullet"),
+          blitz: ratingIn("blitz"),
+          rapid: ratingIn("rapid"),
         },
         ratingHistory,
       });
@@ -92,23 +87,12 @@ export function usersRoutes(): Router {
 
       const games = await listGamesByUser(id, { cursor, limit });
 
-      // For each game, fetch moves
-      const gamesWithMoves = await Promise.all(
-        games.map(async (game) => {
-          const moves = await getGameMoves(game.id);
-          return {
-            ...game,
-            moves,
-          };
-        }),
-      );
-
       // Determine next cursor
-      const lastGame = gamesWithMoves[gamesWithMoves.length - 1];
-      const nextCursor = gamesWithMoves.length === limit && lastGame?.endedAt ? lastGame.endedAt.toISOString() : undefined;
+      const lastGame = games[games.length - 1];
+      const nextCursor = games.length === limit && lastGame?.endedAt ? lastGame.endedAt.toISOString() : undefined;
 
       response.send({
-        games: gamesWithMoves,
+        games,
         nextCursor,
       });
     }),

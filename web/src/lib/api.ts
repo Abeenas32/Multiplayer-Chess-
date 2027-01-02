@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { API_URL, ApiError, parseError } from "./http";
+import { ApiError, fetchApi, parseError } from "./http";
 import type { Bucket, GameResult, TimeControl } from "./protocol";
 import { getAccessToken, getSession, setSession, type Session } from "./session";
 
@@ -39,8 +39,11 @@ export interface FinishedGame {
   moves: { ply: number; san: string; uci: string }[];
 }
 
+/** A game in a list. Backends from before `moveCount` send the moves instead. */
+export type GameSummary = Omit<FinishedGame, "moves"> & { moveCount?: number } & Partial<Pick<FinishedGame, "moves">>;
+
 export interface GamePage {
-  games: FinishedGame[];
+  games: GameSummary[];
   nextCursor?: string;
 }
 
@@ -55,7 +58,7 @@ export async function request<T>(path: string, init: RequestInit = {}, auth = tr
     if (init.body) headers.set("Content-Type", "application/json");
     const token = auth ? await getAccessToken(force) : null;
     if (token) headers.set("Authorization", `Bearer ${token}`);
-    return fetch(`${API_URL}${path}`, { ...init, headers });
+    return fetchApi(path, { ...init, headers });
   };
   let response = await send(false);
   if (response.status === 401 && auth && getSession()) response = await send(true);
@@ -90,8 +93,9 @@ export const fetchUser = (id: string): Promise<UserProfile> => request(`/users/$
 
 export const fetchGame = (id: string): Promise<FinishedGame> => request(`/games/${id}`);
 
-/** Retrying a 4xx only burns the rate limit; retry outages twice. */
+/** Retrying a 4xx only burns the rate limit, and a timeout already took a minute; retry outages twice. */
 export const shouldRetry = (count: number, error: Error): boolean =>
+  error.name !== "TimeoutError" &&
   !(error instanceof ApiError && error.status < 500) && count < 2;
 
 export const useUser = (id: string | null) =>

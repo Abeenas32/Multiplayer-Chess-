@@ -1,6 +1,12 @@
 import { Router, type Request, type Response, type NextFunction } from "express";
+import type { Redis } from "ioredis";
 import { getLeaderboard } from "../../db/repos/ratingRepo.js";
+import { createLogger } from "../../lib/logger.js";
+import { RedisKeys } from "../../redis/keys.js";
 import { leaderboardQuerySchema } from "../schemas.js";
+
+const logger = createLogger();
+const CACHE_SECONDS = 30;
 
 // Wrapper to catch async errors and pass to Express error handler
 function asyncHandler(fn: (request: Request, response: Response, next: NextFunction) => void | Promise<void>) {
@@ -22,7 +28,7 @@ function validateQuery(schema: ReturnType<typeof import("zod").strictObject>) {
   };
 }
 
-export function leaderboardRoutes(): Router {
+export function leaderboardRoutes(redis: Redis): Router {
   const router = Router();
 
   // GET /leaderboard?bucket=blitz - top players for bucket (bullet | blitz | rapid)
@@ -31,8 +37,18 @@ export function leaderboardRoutes(): Router {
     validateQuery(leaderboardQuerySchema),
     asyncHandler(async (request: Request, response: Response) => {
       const { bucket } = leaderboardQuerySchema.parse(request.query);
-      const leaderboard = await getLeaderboard(bucket, 50);
-      response.send({ bucket, leaderboard });
+      const key = RedisKeys.leaderboard(bucket);
+      // Only a shortcut: without Redis it comes straight from the database
+      const ignore = (error: unknown): null => {
+        logger.warn({ err: error }, "Leaderboard cache unavailable");
+        return null;
+      };
+      let body = await redis.get(key).catch(ignore);
+      if (body === null) {
+        body = JSON.stringify({ bucket, leaderboard: await getLeaderboard(bucket, 50) });
+        await redis.set(key, body, "EX", CACHE_SECONDS).catch(ignore);
+      }
+      response.type("json").send(body);
     }),
   );
 

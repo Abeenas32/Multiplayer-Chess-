@@ -5,6 +5,13 @@ export const WS_URL: string =
   import.meta.env.VITE_WS_URL ??
   (API_URL.startsWith("http") ? `${API_URL}/ws` : `${location.origin}/ws`).replace(/^http/, "ws");
 
+/** Long, because a sleeping backend can take most of a minute to wake up. */
+const TIMEOUT_MS = 60_000;
+
+/** fetch from the backend, failing if it never answers. */
+export const fetchApi = (path: string, init: RequestInit = {}): Promise<Response> =>
+  fetch(`${API_URL}${path}`, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,

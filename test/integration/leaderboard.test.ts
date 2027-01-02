@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import request from "supertest";
-import { getTestDb, getTestApp } from "./setup.js";
+import { RedisKeys } from "../../src/redis/keys.js";
+import { getTestDb, getTestApp, getTestRedis } from "./setup.js";
 import { users, ratings, timeControlBucket } from "../../src/db/schema.js";
 import { v4 as uuidv4 } from "uuid";
 
@@ -29,6 +30,7 @@ interface ErrorResponse {
 
 describe("Leaderboard Routes - Integration", () => {
   beforeEach(async () => {
+    await getTestRedis().del(timeControlBucket.enumValues.map(RedisKeys.leaderboard));
     // Create test users with ratings
     const userId1 = uuidv4();
     const userId2 = uuidv4();
@@ -56,6 +58,28 @@ describe("Leaderboard Routes - Integration", () => {
   });
 
   describe("GET /leaderboard", () => {
+    const top = async (): Promise<number | undefined> => {
+      const response = await request(getApp()).get("/leaderboard?bucket=blitz");
+      return (response.body as LeaderboardResponse).leaderboard[0]?.rating;
+    };
+    const change = () => getDb().update(ratings).set({ rating: 2500 });
+
+    it("keeps the answer for 30 seconds instead of asking the database again", async () => {
+      expect(await top()).toBe(2000);
+      await change();
+      expect(await top()).toBe(2000);
+      expect(await getTestRedis().ttl(RedisKeys.leaderboard("blitz"))).toBeGreaterThan(25);
+      await getTestRedis().del(RedisKeys.leaderboard("blitz")); // as if 30 seconds had passed
+      expect(await top()).toBe(2500);
+    });
+
+    it("still answers when Redis is down", async () => {
+      vi.spyOn(getTestRedis(), "get").mockRejectedValue(new Error("down"));
+      vi.spyOn(getTestRedis(), "set").mockRejectedValue(new Error("down"));
+      expect(await top()).toBe(2000);
+      vi.restoreAllMocks();
+    });
+
     it("returns top players for blitz bucket ordered by rating", async () => {
       const response = await request(getApp()).get("/leaderboard?bucket=blitz");
 

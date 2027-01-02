@@ -13,6 +13,9 @@ import { App } from "./App";
 import { ToastProvider } from "./components/ui/Toasts";
 import { shouldRetry } from "./lib/api";
 import { API_URL } from "./lib/http";
+import { reloadOnStalePage } from "./lib/stalePage";
+
+reloadOnStalePage();
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 30_000, retry: shouldRetry } },

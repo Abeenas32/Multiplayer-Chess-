@@ -4,7 +4,7 @@
   "installCommand": "[ -d web ] || cd ..; npm ci --omit=dev --ignore-scripts && cd web && npm ci --include=dev",
   "buildCommand": "OUT=\"$PWD/web/dist\"; [ -d web ] || cd ..; cd web && npm run build -- --outDir \"$OUT\" --emptyOutDir",
   "outputDirectory": "web/dist",
-  "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }],
+  "rewrites": [{ "source": "/((?!assets/).*)", "destination": "/index.html" }],
   "headers": [
     {
       "source": "/(.*)",

@@ -1,13 +1,13 @@
 import { Link } from "react-router";
-import type { FinishedGame } from "../../lib/api";
+import type { GameSummary } from "../../lib/api";
 import { outcomeFor, playersOf, REASONS, relativeDate, timeControlName } from "../../lib/format";
 import { MiniBoard } from "../chess/MiniBoard";
 
-export function GameRow({ game, userId }: { game: FinishedGame; userId: string }) {
+export function GameRow({ game, userId }: { game: GameSummary; userId: string }) {
   const side = game.whiteId === userId ? "w" : "b";
   const players = playersOf(game);
   const outcome = outcomeFor(game.result, side);
-  const moves = Math.ceil(game.moves.length / 2);
+  const moves = Math.ceil((game.moveCount ?? game.moves?.length ?? 0) / 2);
   return (
     <li>
       <Link to={`/game/${game.id}`} className="game-row">

@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import request from "supertest";
 import { getTestDb, getTestApp } from "./setup.js";
+import { getPool } from "../../src/db/client.js";
 import { users, games, moves, ratings, ratingHistory } from "../../src/db/schema.js";
 import { v4 as uuidv4 } from "uuid";
 
@@ -26,13 +27,22 @@ interface UserResponse {
 interface GamesResponse {
   games: Array<{
     id: string;
-    moves: Array<{ ply: number; san: string; uci: string }>;
+    moveCount: number;
   }>;
   nextCursor?: string;
 }
 
 interface ErrorResponse {
   error: string;
+}
+
+/** How many queries a request makes. */
+async function queriesFor(path: string): Promise<number> {
+  const query = vi.spyOn(getPool(), "query");
+  await request(getApp()).get(path);
+  const { length } = query.mock.calls;
+  query.mockRestore();
+  return length;
 }
 
 describe("Users Routes - Integration", () => {
@@ -117,6 +127,10 @@ describe("Users Routes - Integration", () => {
       );
     });
 
+    it("reads all three ratings in one query", async () => {
+      expect(await queriesFor(`/users/${testUserId}`)).toBe(3);
+    });
+
     it("returns 404 for non-existent user", async () => {
       const response = await request(getApp()).get(`/users/${uuidv4()}`);
       expect(response.status).toBe(404);
@@ -133,15 +147,32 @@ describe("Users Routes - Integration", () => {
   });
 
   describe("GET /users/:id/games", () => {
-    it("returns paginated games with moves", async () => {
+    it("returns games with how many moves each had, but not the moves", async () => {
       const response = await request(getApp()).get(`/users/${testUserId}/games`);
 
       expect(response.status).toBe(200);
       const body = response.body as GamesResponse;
       expect(body.games).toHaveLength(1);
       expect(body.games[0]!.id).toBe(testGameId);
-      expect(body.games[0]!.moves).toHaveLength(4);
-      expect(body.games[0]!.moves[0]!.san).toBe("e4");
+      expect(body.games[0]!.moveCount).toBe(4);
+      expect(body.games[0]).not.toHaveProperty("moves");
+    });
+
+    it("makes as many queries for a long list as for a short one", async () => {
+      const copy = (i: number) => ({
+        id: uuidv4(),
+        whiteId: testUserId,
+        blackId: testUser2Id,
+        timeControl: { initialMs: 600000, incrementMs: 0 },
+        status: "finished" as const,
+        startedAt: new Date(Date.UTC(2024, 0, 2, i)),
+        endedAt: new Date(Date.UTC(2024, 0, 2, i)),
+      });
+      await getDb().insert(games).values(Array.from({ length: 10 }, (_, i) => copy(i)));
+      expect(await queriesFor(`/users/${testUserId}/games`)).toBe(2);
+      const response = await request(getApp()).get(`/users/${testUserId}/games`);
+      const list = (response.body as GamesResponse).games;
+      expect(list.map(({ moveCount }) => moveCount)).toEqual([...Array<number>(10).fill(0), 4]);
     });
 
     it("supports cursor-based pagination", async () => {

@@ -1,4 +1,4 @@
-import type { FinishedGame } from "./api";
+import type { GameSummary } from "./api";
 import type { Bucket, GameResult, Side, TimeControl } from "./protocol";
 
 /** Matches the presets in the backend's matchmakingService. */
@@ -45,18 +45,18 @@ export const REASONS: Record<GameResult["reason"], string> = {
   fifty_move: "by the fifty-move rule",
 };
 
-export const winnerOf = (result: FinishedGame["result"]): Side | null =>
+export const winnerOf = (result: GameSummary["result"]): Side | null =>
   result === "1-0" ? "w" : result === "0-1" ? "b" : null;
 
 export type Outcome = "Won" | "Lost" | "Drew";
 
-export function outcomeFor(result: FinishedGame["result"], side: Side): Outcome {
+export function outcomeFor(result: GameSummary["result"], side: Side): Outcome {
   const winner = winnerOf(result);
   return winner === null ? "Drew" : winner === side ? "Won" : "Lost";
 }
 
 /** Game rows only carry player ids; the names are in the PGN headers. */
-export function playersOf(game: FinishedGame): { white: string; black: string } {
+export function playersOf(game: GameSummary): { white: string; black: string } {
   const header = (name: string) =>
     new RegExp(`\\[${name} "([^"]*)"\\]`).exec(game.pgn ?? "")?.[1] ?? "Unknown player";
   return { white: header("White"), black: header("Black") };

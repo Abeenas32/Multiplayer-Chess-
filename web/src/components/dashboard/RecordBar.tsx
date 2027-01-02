@@ -1,8 +1,8 @@
-import type { FinishedGame } from "../../lib/api";
+import type { GameSummary } from "../../lib/api";
 import { outcomeFor } from "../../lib/format";
 
 /** The API has no lifetime totals, so this says exactly which games it counts. */
-export function RecordBar({ games, userId }: { games: FinishedGame[]; userId: string }) {
+export function RecordBar({ games, userId }: { games: GameSummary[]; userId: string }) {
   const count = { Won: 0, Drew: 0, Lost: 0 };
   for (const game of games) count[outcomeFor(game.result, game.whiteId === userId ? "w" : "b")] += 1;
   return (

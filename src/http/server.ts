@@ -158,7 +158,7 @@ export function createHttpApp(deps: HttpServerDeps): Express {
   // Register other routes
   app.use("/users", usersRoutes());
   app.use("/games", gamesRoutes());
-  app.use("/leaderboard", leaderboardRoutes());
+  app.use("/leaderboard", leaderboardRoutes(deps.redis));
   const online = deps.online ?? new OnlineService(deps.redis, "http");
   app.use("/friends", friendsRoutes(new FriendService(online)));
   app.use("/rooms", roomsRoutes(createRoomService(deps.redis, online)));

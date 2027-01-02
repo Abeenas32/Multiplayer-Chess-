@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { API_URL, parseError } from "./http";
+import { fetchApi, parseError } from "./http";
 
 /**
  * Session tokens. The backend returns both tokens in the response body and sets
@@ -85,7 +85,7 @@ export async function getAccessToken(force = false): Promise<string | null> {
     if (!session) return null;
     if (session.accessToken !== before && isFresh(session.accessToken)) return session.accessToken;
 
-    const response = await fetch(`${API_URL}/auth/refresh`, {
+    const response = await fetchApi("/auth/refresh", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refreshToken: session.refreshToken }),

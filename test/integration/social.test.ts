@@ -1,6 +1,7 @@
 import request from "supertest";
 import { v4 as uuidv4 } from "uuid";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { getDb } from "../../src/db/client.js";
 import { users } from "../../src/db/schema.js";
 import { Game } from "../../src/domain/game.js";
 import { createAccessToken } from "../../src/lib/crypto.js";
@@ -300,4 +301,58 @@ it("treats games saved before unrated games existed as rated", () => {
   }).toSnapshot();
   expect(rated).toBe(true);
   expect(Game.fromSnapshot(old as Parameters<typeof Game.fromSnapshot>[0]).toSnapshot().rated).toBe(true);
+});
+
+describe("a finished game that couldn't be saved", () => {
+  const start = async (): Promise<string> => {
+    const gameId = uuidv4();
+    await getGameService().createGame(
+      gameId,
+      { id: sam.id, username: "Sam" },
+      { id: alex.id, username: "alex" },
+      { initialMs: 60_000, incrementMs: 0 },
+    );
+    return gameId;
+  };
+  const saved = async () =>
+    (await getTestDb().execute("SELECT g.id, h.user_id FROM games g JOIN rating_history h ON h.game_id = g.id")).rows;
+  /** What the server does every few seconds, once the game's lock has run out. */
+  const recover = async (gameId: string): Promise<void> => {
+    await redis().del(RedisKeys.gameOwner(gameId));
+    await getGameOwnership().recoverOrphaned(async (id) => {
+      if (id === gameId) await getGameService().saveIfFinished(id); // not ones left by earlier runs
+    });
+  };
+
+  it("is saved and rated once the database is back", async () => {
+    const gameId = await start();
+    vi.spyOn(getDb(), "transaction").mockRejectedValueOnce(new Error("down")).mockRejectedValueOnce(new Error("down"));
+    await getGameService().handleResign(alex.id, gameId);
+    expect(await saved()).toHaveLength(0);
+
+    await recover(gameId); // still down
+    expect(await saved()).toHaveLength(0);
+    await recover(gameId);
+    expect(await saved()).toHaveLength(2);
+    expect(await redis().exists(RedisKeys.gameState(gameId), RedisKeys.gameOwner(gameId))).toBe(0);
+  });
+
+  it("isn't tried forever: failing again doesn't put off its expiry", async () => {
+    const gameId = await start();
+    const down = vi.spyOn(getDb(), "transaction").mockRejectedValue(new Error("never"));
+    await getGameService().handleResign(alex.id, gameId);
+    await redis().expire(RedisKeys.gameState(gameId), 100);
+    await recover(gameId);
+    expect(await redis().ttl(RedisKeys.gameState(gameId))).toBeLessThanOrEqual(100);
+    down.mockRestore();
+    await recover(gameId);
+    expect(await saved()).toHaveLength(2);
+  });
+
+  it("is told apart from a game still being played", async () => {
+    const gameId = await start();
+    expect(await getGameService().saveIfFinished(gameId)).toBe(false);
+    expect(await getGameService().isPlaying(sam.id)).toBe(true);
+    await getGameService().handleResign(alex.id, gameId);
+  });
 });

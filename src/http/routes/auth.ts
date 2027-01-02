@@ -50,12 +50,6 @@ function getValidatedBody<T>(request: ValidatedRequest | AuthenticatedValidatedR
 export function authRoutes(authService: AuthService): Router {
   const router = Router();
 
-  // Debug middleware to log all requests to this router
-  router.use((req, _res, next) => {
-    console.log(`[authRoutes] ${req.method} ${req.path}`);
-    next();
-  });
-
   router.post("/register", validateBody(registerBodySchema), asyncHandler(async (request: ValidatedRequest, response: Response) => {
     const { username, password } = getValidatedBody<RegisterBody>(request);
     const ip = request.ip ?? "unknown";

@@ -371,6 +371,26 @@ export class GameService {
       clocks: finalClocks,
     };
     await this.broadcastToGame(gameId, endMessage);
+    await this.saveFinished(game, result);
+  }
+
+  /**
+   * Save a recovered game whose first save failed. False if it is still being
+   * played, and so needs its commands listened for instead.
+   */
+  async saveIfFinished(gameId: string): Promise<boolean> {
+    return getGameActor().enqueue(gameId, async () => {
+      const game = await this.registry.get(gameId);
+      const result = game?.toSnapshot().result;
+      if (!game || !result) return false;
+      await this.saveFinished(game, result, true);
+      return true;
+    });
+  }
+
+  private async saveFinished(game: Game, result: GameResult, retry = false): Promise<void> {
+    const snapshot = game.toSnapshot();
+    const gameId = snapshot.id;
 
     // Cold storage: one transaction for the game, its moves and the ratings
     try {
@@ -390,9 +410,10 @@ export class GameService {
           : undefined,
       );
     } catch (error) {
-      // Keep hot state so the game can be inspected/reconciled
+      // Let the lock run out: the orphan scan then finds the game and tries
+      // again (saveIfFinished), until its hot state expires
       logger.error({ gameId, err: error }, "Failed to persist finished game");
-      await this.registry.save(game);
+      if (!retry) await this.registry.save(game);
       this.releaseGame(gameId);
       return;
     }

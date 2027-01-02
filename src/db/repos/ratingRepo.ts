@@ -29,6 +29,11 @@ export async function getRating(
   return rating ?? null;
 }
 
+/** The ratings a player has, one per bucket they have played. */
+export async function getRatings(userId: string): Promise<Rating[]> {
+  return getDb().select().from(ratings).where(eq(ratings.userId, userId));
+}
+
 export async function upsertRating(input: NewRating): Promise<Rating> {
   const db = getDb();
   const [rating] = await db
