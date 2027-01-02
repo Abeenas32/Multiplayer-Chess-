@@ -55,9 +55,10 @@ export class GameOwnership {
 
   /**
    * Renew ownership of a game (must be called periodically by owner).
-   * Returns true if renewal succeeded, false if we lost ownership.
+   * Returns true if renewal succeeded, false if we lost ownership, and null if
+   * Redis couldn't say. The next renewal will tell; commands check the lock anyway.
    */
-  async renew(gameId: string): Promise<boolean> {
+  async renew(gameId: string): Promise<boolean | null> {
     const key = RedisKeys.gameOwner(gameId);
     try {
       const result = await runScript<number>(this.redis, "renewOwnership", [key], [
@@ -68,7 +69,7 @@ export class GameOwnership {
       return result === 1;
     } catch (error) {
       logger.error({ gameId, instanceId: this.instanceId, err: error }, "Failed to renew game ownership");
-      return false;
+      return null;
     }
   }
 
@@ -134,7 +135,7 @@ export class GameOwnership {
 
     const interval = setInterval(() => {
       void this.renew(gameId).then((success) => {
-        if (!success) {
+        if (success === false) {
           logger.warn({ gameId, instanceId: this.instanceId }, "Lost game ownership during renewal");
           this.stopRenewal(gameId);
           this.lostHandler?.(gameId);

@@ -234,6 +234,25 @@ describe("Game.applyMove", () => {
     expect(result).toMatchObject({ ok: false, code: "promotion_required" });
   });
 
+  it.each(["e1d1", "Kd1", "a2a4", "a4", "h1h8", "Rh8"])("lets you play %s instead of promoting", (move) => {
+    const game = newGame("8/4P3/8/8/3k4/8/P7/4K2R w - - 0 1");
+    expect(game.applyMove({ userId: white.id, move, ply: 0 })).toMatchObject({ ok: true });
+  });
+
+  it.each(["e7d8", "exd8", "e7d8x"])("requires a promotion piece for the capture %s", (move) => {
+    const game = newGame("3r4/4P3/8/8/k7/8/8/4K3 w - - 0 1");
+    expect(game.applyMove({ userId: white.id, move, ply: 0 })).toMatchObject({ code: "promotion_required" });
+  });
+
+  it("refuses a promotion piece on a move that doesn't promote", () => {
+    expect(newGame().applyMove({ userId: white.id, move: "e2e4q", ply: 0 })).toMatchObject({ code: "illegal_move" });
+  });
+
+  it("reads Bxc8 as the bishop, not the b-pawn", () => {
+    const game = newGame("2r5/1P6/8/5B2/1k6/8/8/4K3 w - - 0 1");
+    expect(game.applyMove({ userId: white.id, move: "Bxc8", ply: 0 })).toMatchObject({ ok: true });
+  });
+
   it("plays kingside castling", () => {
     const game = newGame("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1");
     const applied = play(game, "e1g1");

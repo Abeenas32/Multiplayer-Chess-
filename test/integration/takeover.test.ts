@@ -60,4 +60,21 @@ describe("games shared by several instances", () => {
     await vi.waitFor(() => expect(lost).toHaveBeenCalledWith(gameId));
     expect(a.isOwnedLocally(gameId)).toBe(false);
   });
+
+  it("keeps a game when Redis is away for a moment", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const a = new GameOwnership({ redis, instanceId: "a" });
+    const lost = vi.fn();
+    a.onLost(lost);
+    await a.claim(gameId);
+    a.startRenewal(gameId);
+    const evalsha = vi.spyOn(redis, "evalsha").mockRejectedValueOnce(new Error("Redis is down"));
+    vi.advanceTimersByTime(10_000);
+    await vi.waitFor(() => expect(evalsha).toHaveBeenCalled());
+    await new Promise((done) => setImmediate(done));
+    expect(lost).not.toHaveBeenCalled();
+    expect(a.isOwnedLocally(gameId)).toBe(true);
+    evalsha.mockRestore();
+    a.stopRenewal(gameId);
+  });
 });

@@ -94,16 +94,22 @@ export class GameActor {
       this.pendingCommands.set(commandId, { resolve: resolve as (v: unknown) => void, reject, timeout });
     });
 
-    const receivers = await pubsub.publishCommand(gameId, fullCommand);
-    if (receivers === 0) {
-      // No owner is listening (game ended, or takeover in progress)
+    const giveUp = (error: Error): void => {
       const pending = this.pendingCommands.get(commandId);
-      if (pending) {
-        clearTimeout(pending.timeout);
-        this.pendingCommands.delete(commandId);
-        pending.reject(new Error("game_unavailable: no owner for this game"));
-      }
-    }
+      if (!pending) return;
+      clearTimeout(pending.timeout);
+      this.pendingCommands.delete(commandId);
+      pending.reject(error);
+    };
+    // Settle `result` here rather than throw: once we've left, nobody handles its
+    // timeout, and an unhandled rejection stops the whole server
+    pubsub.publishCommand(gameId, fullCommand).then(
+      (receivers) => {
+        // No owner is listening (game ended, or takeover in progress)
+        if (receivers === 0) giveUp(new Error("game_unavailable: no owner for this game"));
+      },
+      (error: unknown) => giveUp(error instanceof Error ? error : new Error(String(error))),
+    );
     return result;
   }
 

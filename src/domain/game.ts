@@ -489,8 +489,10 @@ function assertTimestamp(value: string): void {
 }
 
 function safeMove(chess: Chess, notation: string): Move | null {
+  // Given the squares, chess.js needn't write out every legal move to compare the text
+  const squares = /^([a-h][1-8])([a-h][1-8])$/.exec(notation);
   try {
-    const played = chess.move(notation);
+    const played = chess.move(squares ? { from: squares[1]!, to: squares[2]! } : notation);
     return played ?? null;
   } catch {
     return null;
@@ -510,30 +512,13 @@ function sameMove(recorded: RecordedMove, notation: string): boolean {
   );
 }
 
+/** A pawn move to the last rank without a piece, like "e7e8", "e8" or "dxe8". */
 function missingPromotion(chess: Chess, notation: string): boolean {
-  const promotions = chess.moves({ verbose: true }).filter((move) => move.promotion !== undefined);
-  if (promotions.length === 0) return false;
-
-  // If there's no '=' separator and the last character is not a valid
-  // promotion piece (q/r/b/n), the notation is invalid — treat as missing
-  // promotion so the caller returns "illegal_move".
-  if (!notation.includes("=") && /[qrbn]$/i.test(notation) === false) {
-    return true;
-  }
-
-  const uci = /^([a-h][1-8])([a-h][1-8])$/i.exec(notation);
-  if (uci?.[1] && uci[2]) {
-    const from = uci[1].toLowerCase();
-    const to = uci[2].toLowerCase();
-    return promotions.some((move) => move.from === from && move.to === to);
-  }
-
-  if (notation.includes("=") || /[qrbn]$/i.test(notation)) {
-    return false;
-  }
-
-  const stripped = notation.toLowerCase();
-  return promotions.some(
-    (move) => move.san.replace(/=[qrbn][+#]?$/i, "").toLowerCase() === stripped,
-  );
+  // Listing legal moves is slow, so only do it when the text could be such a move
+  const match = /^(?:([a-h][27])|([a-h])x)?([a-h][18])[^=qrbnQRBN]?$/.exec(notation);
+  if (!match) return false;
+  const [, from, file, to] = match;
+  return chess
+    .moves({ verbose: true, piece: "p" })
+    .some((move) => move.to === to && (from ? move.from === from : move.from[0] === (file ?? to[0])));
 }
