@@ -405,7 +405,7 @@ docker compose exec postgres createdb -U chess chess_test
 
 | File | Tests | What it checks |
 |---|---:|---|
-| `test/unit/game.test.ts` | 64 | Creating games; legal and illegal moves; moving out of turn; repeated and stale ply; promotion without a piece; checkmate, stalemate, insufficient material, threefold repetition and the fifty-move rule; resigning; offering, accepting and declining draws; saving and restoring snapshots; the public view; `flag`, `abandon` and PGN export |
+| `test/unit/game.test.ts` | 75 | Creating games; legal and illegal moves; moving out of turn; repeated and stale ply; promotion without a piece; checkmate, stalemate, insufficient material, threefold repetition and the fifty-move rule; resigning; offering, accepting and declining draws; saving and restoring snapshots; the public view; `flag`, `abandon` and PGN export |
 | `test/unit/clock.test.ts` | 19 | Starting the clock, switching turns, time remaining, flag deadline, increments, saving and restoring |
 | `test/unit/rating.test.ts` | 19 | Picking the bucket, Glicko-2 updates, the `Rating` class, and the worked example from Glickman's Glicko-2 paper |
 | `test/unit/crypto.test.ts` | 9 | Argon2id hashing and checking, signing and verifying RS256 tokens, refresh-token hashing |
@@ -416,7 +416,8 @@ docker compose exec postgres createdb -U chess chess_test
 | `test/integration/users.test.ts` | 9 | Profiles and cursor-paged game history |
 | `test/integration/leaderboard.test.ts` | 8 | Leaderboard for each bucket, its cache, and bad input |
 | `test/integration/social.test.ts` | 20 | Friend requests (including crossed ones), online status, room races, invites, unrated games, saving again after a database failure |
-| `test/integration/takeover.test.ts` | 3 | Several instances sharing games |
+| `test/integration/takeover.test.ts` | 4 | Several instances sharing games, and keeping them through a Redis hiccup |
+| `test/unit/gameActor.test.ts` | 1 | A command that can't be sent doesn't stop the server |
 | `test/integration/clientIp.test.ts` | 1 | Login limits per visitor behind a proxy |
 | `test/unit/connection.test.ts` | 1 | Telling a replaced socket why it closes |
 | `test/integration/finishGame.test.ts` | 4 | Game and ratings saved together, rated once, games finishing at the same moment |
@@ -424,7 +425,7 @@ docker compose exec postgres createdb -U chess chess_test
 | `test/integration/database.test.ts` | 2 | Time limits on slow queries and a full connection pool |
 | `test/integration/auth.test.ts` | 8 | Accounts, guests, sign-in limits, refresh tokens that work once, signing out |
 | `test/integration/server.test.ts` | 11 | The whole server over real WebSockets: who may connect, junk and floods, a full game, cheating attempts, draws, the clock, coming back |
-| **Total** | **204** | |
+| **Total** | **217** | |
 
 Before every commit, run:
 
@@ -446,28 +447,33 @@ CI runs the same three commands, plus a build check, on every push and pull requ
 
 ## Benchmarks
 
-> **No load test has been run yet.** Single-request times for three pages are in [`test/load/results.md`](test/load/results.md): a page of game history went from 22 queries and 178 KB to 2 queries and 15 KB. The project rule is that no performance or scale figure goes in this README until it has been measured and written to `test/load/results.md`. The table below lists what will be measured. Each cell stays empty until there is a real result.
+All figures come from one laptop that also ran the test players, Postgres and Redis. They are not figures for the live site. The full tables and the setup are in [`test/load/results.md`](test/load/results.md); nothing goes here that isn't written there first.
 
-| Metric | How it will be measured | Result |
-|---|---|---|
-| p50 / p99 move latency (client sends a move → both players get it) | k6 WebSocket script `test/load/ws-game.js` | not measured |
-| Moves per second, sustained, on one instance | k6, increasing the number of concurrent games | not measured |
-| Moves per second across 3 instances behind Nginx | k6 against `docker-compose.scale.yml` | not measured |
-| Memory per live game | heap snapshot at N games ÷ N | not measured |
-| Postgres writes per second for finished games | games saved per second at end of game | not measured |
-| How soon a timeout is detected after the clock runs out | timestamp of `game.end` minus the deadline | not measured (expected: under ~300ms, from the 250ms poll) |
-| Instance takeover after the owner is killed | kill the owner mid-game and time until moves work again | not measured |
-| Behaviour after a Redis restart | restart Redis during a load run | not measured |
+| Metric | Result |
+|---|---|
+| Move sent → both players have it, 100 games | p50 10 ms, p99 28 ms |
+| The same with 300 games (289 moves/s) | p50 25 ms, p99 166 ms |
+| Most moves per second on one instance | about 370, with 500 games; the CPU core is full |
+| 300 games across 3 instances, players on different ones (no Nginx) | 295 moves/s, p50 16 ms, p99 254 ms, 25 to 28% of a core each |
+| Memory per live game | about 41 KB of heap, with both sockets |
+| Short games started, played and saved per second | 34 (unrated) |
+| Game over after the clock runs out | p50 173 ms, at most 269 ms |
+| Redis restart with 100 games running | slow for about 2 s, no game lost |
+| Takeover after the owner is killed | 42 s |
+| A page of game history | 22 → 2 queries, 178 → 15 KB |
+
+The load test paid for itself: one promotion check took most of the CPU. Fixing it cut the p50 for 100 games from about 200 ms to 8 ms. It also uncovered two bugs, both fixed: moves refused while a pawn could promote, and a crash after a Redis outage.
 
 ### Running a load test
 
-1. Start the stack (one instance, or the scaled setup below) and seed users with `npx tsx scripts/seed.ts`.
-2. Install [k6](https://k6.io/).
-3. Write the scenario in `test/load/ws-game.js`: log in, open a socket, queue, then play moves until the game ends.
-4. Run it, for example `k6 run --vus 200 --duration 2m test/load/ws-game.js`, and watch `/metrics` while it runs.
-5. Write each result to `test/load/results.md` with the hardware, the settings, and a before and after pair for every optimisation. Then copy the numbers into the table above.
+Use an empty local database, never the live site.
 
-Settings already chosen with performance in mind (not yet measured): one `chess.js` instance is kept per live game; only move deltas are broadcast; each broadcast is turned into JSON once; there is no per-game timer; history uses keyset paging; the Postgres pool and a single pino logger are shared by the whole process.
+1. Install [k6](https://k6.io/) and build the server with `npm run build`.
+2. Start it with `CLIENT_IP_HEADER=x-load-ip`, so each test player counts as a different visitor, and with `PORT=3100`.
+3. Run `k6 run -e GAMES=100 test/load/ws-game.js`. The top of that file lists the other settings.
+4. Write the result to `test/load/results.md` with the hardware and the settings, and a before and after pair for every optimisation.
+
+Settings already chosen with performance in mind: one `chess.js` instance is kept per live game; only move deltas are broadcast; each broadcast is turned into JSON once; there is no per-game timer; history uses keyset paging; the Postgres pool and a single pino logger are shared by the whole process.
 
 ---
 
